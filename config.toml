@@ -1,0 +1,16 @@
+# Shared settings. Both boundary days are included in full.
+time_start = "2018-01-01"
+time_end = "2025-12-31"
+
+# Optional future spatial selection: [lon_min, lat_min, lon_max, lat_max].
+# Currently unused: EEA downloads all stations; ERA5 uses its existing locations.
+# bbox = [5.5, 47.0, 15.5, 55.5]
+
+# Optional shared data directory; default is data beside the scripts.
+# data_dir = "/path/to/data"
+
+[eea]
+pollutants = ["NO2", "NO", "O3", "CO", "PM2.5", "PM10"]
+# Accepted observation quality codes during processing.
+validity = [1, 2, 4]
+verification = [1]

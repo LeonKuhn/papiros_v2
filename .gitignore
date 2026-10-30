@@ -1,0 +1,9 @@
+# All data
+/data/
+
+# Notebook checkpoints; keep notebooks themselves
+.ipynb_checkpoints/
+
+# Local IDE settings and macOS files
+.idea/
+.DS_Store
