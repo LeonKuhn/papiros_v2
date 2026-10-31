@@ -130,16 +130,15 @@ def main():
     Supports continuous downloading in case failure occurs for individual datafiles, or if the script is interrupted and restarted.
     """
 
-    # parse arguments
+    # parse arguments and load config
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml",
                         help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
-
     with args.config.open("rb") as f:
         cfg = tomllib.load(f)
 
-    # determine the shared directory for downloaded and processed data
+    # determine the shared directory for downloaded and station_level data
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
 
     # keep track of download failures

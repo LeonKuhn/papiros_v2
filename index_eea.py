@@ -216,7 +216,7 @@ def main():
     with args.config.open("rb") as source:
         cfg = tomllib.load(source)
 
-    # determine the shared directory for downloaded and processed data
+    # determine the shared directory for downloaded and station_level data
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
     eea_dir = data_dir / "eea"
 

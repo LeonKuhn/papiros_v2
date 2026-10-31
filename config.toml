@@ -11,6 +11,6 @@ time_end = "2025-12-31"
 
 [eea]
 pollutants = ["NO2", "NO", "O3", "CO", "PM2.5", "PM10"]
-# Accepted observation quality codes during processing.
+# Accepted observation quality flags during processing.
 validity = [1, 2, 4]
 verification = [1]

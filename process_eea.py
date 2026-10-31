@@ -30,28 +30,6 @@ def harmonize_units(df):
     df["Unit"] = "ug.m-3"
     return df
 
-def apply_quality_filters(df, allowed_validity, allowed_verification):
-    """
-    Apply data quality filters to `df`.
-    For a definition of the "validity" and "verification" flags, see
-    https://dd.eionet.europa.eu/vocabulary/aq/observationvalidity/view
-    https://dd.eionet.europa.eu/vocabulary/aq/observationverification/view
-    """
-
-    # observation interval must be one hour, and starting at a full hour
-    start = pd.to_datetime(df["Start"], errors="raise")
-    end = pd.to_datetime(df["End"], errors="raise")
-
-    mask = (
-            (end - start).eq(pd.Timedelta(hours=1)) &
-            start.eq(start.dt.floor("h")) &
-            df["AggType"].eq("hour") &
-            df["Value"].notna() &
-            df["Validity"].isin(allowed_validity) &
-            df["Verification"].isin(allowed_verification)
-    )
-    return df.loc[mask]
-
 def main():
     """
     Iterate over all stations determined by `index_eea.py`. For each station,
@@ -63,15 +41,18 @@ def main():
     - convert to an xarray.Dataset and store as NetCDF4 on disk.
     """
 
-    # parse arguments
+    # parse arguments and load config
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
-
     with args.config.open("rb") as source:
         cfg = tomllib.load(source)
 
-    # determine the shared directory for downloaded and processed data
+    # Include both configured boundary days
+    time_start = pd.Timestamp(cfg["time_start"]).normalize()
+    time_stop = pd.Timestamp(cfg["time_end"]).normalize() + pd.Timedelta(days=1)
+
+    # determine the shared directory for downloaded and station_level data
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
     eea_dir = data_dir / "eea"
 
@@ -100,18 +81,31 @@ def main():
             # read dataset
             df = pq.read_table(fn).to_pandas().drop_duplicates()
 
-            # apply quality filters
-            df = apply_quality_filters(df, allowed_validity, allowed_verification)
-            """
-            Note: Here, sampling point specific data filters could be included (e.g. by measurement type);
-            Currently not required.
-            """
-            if len(df) == 0:
+            # Convert observation starts from fixed UTC+1 to UTC before time selection.
+            start = pd.to_datetime(df["Start"], errors="raise")
+            end = pd.to_datetime(df["End"], errors="raise")
+            df["time"] = start - pd.Timedelta(hours=SOURCE_UTC_OFFSET_HOURS)
+
+            # Apply data filters
+            # For the definitions of `Validation` and `Verification` flags see:
+            # https://dd.eionet.europa.eu/vocabulary/aq/observationvalidity/view
+            # https://dd.eionet.europa.eu/vocabulary/aq/observationverification/view
+            mask = (
+                (end - start).eq(pd.Timedelta(hours=1)) &
+                start.eq(start.dt.floor("h")) &
+                df["AggType"].eq("hour") &
+                df["Value"].notna() &
+                df["Validity"].isin(allowed_validity) &
+                df["Verification"].isin(allowed_verification) &
+                (df["time"] >= time_start) &
+                (df["time"] < time_stop)
+            )
+            df = df.loc[mask]
+            if df.empty:
                 continue
 
             # harmonization
             df = harmonize_units(df)
-            df["time"] = pd.to_datetime(df["Start"], errors="raise") - pd.Timedelta(hours=SOURCE_UTC_OFFSET_HOURS)  # subtract time offset reported by EEA
             df["Pollutant"] = df["Pollutant"].map(POLLUTANT_NAMES)
             df = df[DATA_COLUMNS]
 
@@ -136,7 +130,7 @@ def main():
         ds["longitude"].attrs.update(standard_name="longitude", units="degrees_east")
 
         # save as NetCDF4 file on disk
-        output_dir = eea_dir / "processed"
+        output_dir = eea_dir / "station_level"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         out_fn = output_dir / f"{station_id}.nc"
