@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import json
 import tomllib
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -35,14 +36,17 @@ def main():
 
     # determine input / output directories
     eea_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data") / "eea"
-    out_fn = eea_dir / "merged.nc"
+    out_fn = eea_dir / "eea.nc"
     out_fn.parent.mkdir(parents=True, exist_ok=True)
 
     # The script will write to a temporary output file and then replace the final output only after a successful merge.
     temporary_out_fn = out_fn.with_suffix(out_fn.suffix + ".part")
 
-    # determine station-level filepaths
-    input_filepaths = sorted(path for path in (eea_dir / "station_level").glob("*.nc"))
+    # determine available station-level filepaths in index order
+    with (eea_dir / "index.json").open(encoding="utf-8") as source:
+        index = json.load(source)["stations"]
+    input_filepaths = [eea_dir / "station_level" / f"{station}.nc" for station in index]
+    input_filepaths = [path for path in input_filepaths if path.is_file()]
 
     # extracte time_start and time_end
     time_start = datetime.fromisoformat(str(cfg["time_start"])).replace(hour=0, minute=0, second=0, microsecond=0)

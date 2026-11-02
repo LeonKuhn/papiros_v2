@@ -2,12 +2,12 @@
 
 import argparse
 import csv
-import json
 import re
 import tomllib
 from decimal import Decimal
 from glob import glob
 from pathlib import Path
+import json
 
 import pandas as pd
 import pyarrow.parquet as pq
