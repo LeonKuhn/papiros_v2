@@ -1,0 +1,18 @@
+name: papiros
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - cdsapi
+  - pyyaml
+  - requests
+  - numpy
+  - pandas
+  - pyarrow
+  - xarray
+  - netcdf4
+  - dask
+  - zarr
+  - fsspec
+  - aiohttp
