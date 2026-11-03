@@ -112,6 +112,7 @@ def download_file(session: requests.Session, url, destination):
             with temp_path.open("wb") as output:
                 for chunk in response.iter_content(chunk_size=1024 * 1024):
                     output.write(chunk)
+
         # reject empty downloads, then rename the completed file
         if temp_path.stat().st_size == 0:
             raise ValueError(f"Downloaded file is empty: {name}")
