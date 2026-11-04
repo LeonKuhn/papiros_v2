@@ -11,6 +11,7 @@ import json
 
 import pandas as pd
 import pyarrow.parquet as pq
+from shapely.geometry import Point, Polygon
 
 from time import monotonic
 from shared import estimate_eta
@@ -23,6 +24,7 @@ COORDINATE_TOLERANCE = 0.0001  # Maximum allowed coordinate range, in degrees.
 STATION_LEVEL_METADATA_COLUMNS = ["Latitude", "Longitude", "Air Quality Station Area", "Air Quality Station Type", STATION_IDENTIFIER]
 SAMPLING_POINT_LEVEL_METADATA_COLUMNS = ["Measurement Method"]
 METADATA_COLUMNS = STATION_LEVEL_METADATA_COLUMNS + SAMPLING_POINT_LEVEL_METADATA_COLUMNS
+
 
 class AmbiguousStationError(ValueError):
     """
@@ -216,6 +218,10 @@ def main():
     with args.config.open("rb") as source:
         cfg = tomllib.load(source)
 
+    # read spatial polygon
+    vertices = cfg.get("spatial_polygon")
+    polygon = Polygon(vertices) if vertices is not None else None
+
     # determine the shared directory for downloaded and station_level data
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
     eea_dir = data_dir / "eea"
@@ -233,8 +239,14 @@ def main():
     metadata_conflict_report_path = metadata_path.with_name("metadata_conflicts.csv")
     index = build_station_index(all_fn, metadata_df, metadata_conflict_report_path)
 
-    # Once every file has been assigned, resolve and promote station-level fields.
+    # once every file has been assigned, resolve and promote station-level fields.
     index = aggregate_station_level_metadata(index, metadata_conflict_report_path)
+
+    # filter resolved station coordinates, preserving their index order.
+    if polygon is not None:
+        station_count = len(index)
+        index = {station: metadata for station, metadata in index.items() if polygon.covers(Point(metadata["Longitude"], metadata["Latitude"]))}
+        print(f"\nFiltering by spatial polygon retained {len(index)} of {station_count} stations.")
 
     # save the index
     index_path = metadata_path.with_name("index.json")

@@ -2,8 +2,17 @@
 time_start = "2018-01-01"
 time_end = "2025-12-31"
 
-# Optional future spatial selection: [lon_min, lat_min, lon_max, lat_max].
-# bbox = [5.5, 47.0, 15.5, 55.5]
+# Optional geographic filter: polygon vertices as [longitude, latitude] in degrees.
+# List vertices counterclockwise along the boundary; repeat the first point to close it.
+spatial_polygon = [
+    [10.0, 72.0],
+    [-11.0, 65.0],
+    [-11.0, 34.0],
+    [46.0, 34.0],
+    [46.0, 48.0],
+    [32.5, 72.0],
+    [10.0, 72.0],
+]
 
 # Optional shared data directory; default is data beside the scripts.
 # data_dir = "/path/to/data"
@@ -23,4 +32,7 @@ land_variables = ["t2m", "d2m", "sp", "u10", "v10", "ssrd", "swvl1", "snowc", "t
 # ADS variable names; downloads contain the global grid for each complete year.
 version = 6.2
 variables = ["ammonia", "black_carbon", "carbon_monoxide", "nitrogen_oxides", "non_methane_vocs", "organic_carbon", "sulphur_dioxide"]
+
+#[tropomi]
+#products = ["no2", "co", "so2"]
 
