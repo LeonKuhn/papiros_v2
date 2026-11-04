@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import argparse
-import json
 import os
 import tomllib
 from pathlib import Path
@@ -10,6 +9,9 @@ import pandas as pd
 import xarray as xr
 import yaml
 from dask.diagnostics import ProgressBar
+
+from shared import read_station_locations
+
 
 SCRIPT_DIR = Path(__file__).parent
 CHUNKS = "geo"  # "geo" optimises time-series access; "time" optimises spatial access.
@@ -65,18 +67,8 @@ def main():
     # determine the shared data directory
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
 
-    # read the station index from the EEA directory
-    index_fn = data_dir / "eea" / "index.json"
-    with index_fn.open(encoding="utf-8") as source:
-        index = json.load(source)["stations"]
-
-    # use the stations present in the merged EEA dataset, in the same order
-    with xr.open_dataset(data_dir / "eea" / "eea.nc") as eea_ds:
-        stations = eea_ds["station"].values.tolist()
-
-    # pair station latitudes and longitudes on the same station dimension as EEA
-    latitudes = xr.DataArray([index[station]["Latitude"] for station in stations], dims="station", coords={"station": stations})
-    longitudes = xr.DataArray([index[station]["Longitude"] for station in stations], dims="station", coords={"station": stations})
+    # use station coordinates from the merged EEA dataset
+    stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
 
     # iterate over the datasets
     for dataset_name, store_urls in (

@@ -3,7 +3,6 @@ time_start = "2018-01-01"
 time_end = "2025-12-31"
 
 # Optional future spatial selection: [lon_min, lat_min, lon_max, lat_max].
-# Currently unused: EEA downloads all stations; ERA5 uses its existing locations.
 # bbox = [5.5, 47.0, 15.5, 55.5]
 
 # Optional shared data directory; default is data beside the scripts.
@@ -24,3 +23,4 @@ land_variables = ["t2m", "d2m", "sp", "u10", "v10", "ssrd", "swvl1", "snowc", "t
 # ADS variable names; downloads contain the global grid for each complete year.
 version = 6.2
 variables = ["ammonia", "black_carbon", "carbon_monoxide", "nitrogen_oxides", "non_methane_vocs", "organic_carbon", "sulphur_dioxide"]
+

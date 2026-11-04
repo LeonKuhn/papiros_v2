@@ -133,7 +133,7 @@ def main():
                         raise ValueError(f"Unexpected dimensions for {name} in {input_fn}: {variable.dimensions}")
 
         # Finalize the dataset
-        print("Finalizing output...", flush=True)
+        print("Finalizing output...")
         for name in pollutants:
             output_ds[name].coordinates = " ".join(sorted(coordinates))
 
@@ -141,7 +141,7 @@ def main():
     temporary_out_fn.replace(out_fn)
 
     elapsed = timedelta(seconds=int(monotonic() - started))
-    print(f"Saved {out_fn}: {len(stations)} stations, {hours} timestamps, {len(pollutants)} pollutants. Elapsed: {elapsed}.", flush=True)
+    print(f"Saved {out_fn}: {len(stations)} stations, {hours} timestamps, {len(pollutants)} pollutants. Elapsed: {elapsed}.")
 
 if __name__ == "__main__":
     main()

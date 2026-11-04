@@ -50,7 +50,7 @@ def main():
 
     # Include both configured boundary days
     time_start = pd.Timestamp(cfg["time_start"]).normalize()
-    time_stop = pd.Timestamp(cfg["time_end"]).normalize() + pd.Timedelta(days=1)
+    time_end = pd.Timestamp(cfg["time_end"]).normalize() + pd.Timedelta(days=1)
 
     # determine the shared directory for downloaded and station_level data
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
@@ -67,7 +67,7 @@ def main():
     # iterate over stations
     started = monotonic()
     for e, (station_id, station) in enumerate(index.items(), start=1):
-        print(f"ETA {estimate_eta(started, e - 1, len(index))} | [{e}/{len(index)}] {station_id}", flush=True)
+        print(f"ETA {estimate_eta(started, e - 1, len(index))} | [{e}/{len(index)}] {station_id}")
 
         # extract station-level metadata
         station_metadata = {key: value for key, value in station.items() if key not in ["sampling_points", "Air Quality Station EoI Code"]}
@@ -98,7 +98,7 @@ def main():
                 df["Validity"].isin(allowed_validity) &
                 df["Verification"].isin(allowed_verification) &
                 (df["time"] >= time_start) &
-                (df["time"] < time_stop)
+                (df["time"] < time_end)
             )
             df = df.loc[mask]
             if df.empty:
