@@ -49,8 +49,12 @@ def main():
         cfg = tomllib.load(source)
 
     # Include both configured boundary days
-    time_start = pd.Timestamp(cfg["time_start"]).normalize()
-    time_end = pd.Timestamp(cfg["time_end"]).normalize() + pd.Timedelta(days=1)
+    date_start = cfg["date_start"]
+    date_end = cfg["date_end"]
+
+    # convert to pandas timestamps, including last day
+    date_start = pd.to_datetime(date_start, errors="raise")
+    date_end = pd.to_datetime(date_end, errors="raise") + pd.Timedelta(days=1)
 
     # determine the shared directory for downloaded and station_level data
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
@@ -97,8 +101,8 @@ def main():
                 df["Value"].notna() &
                 df["Validity"].isin(allowed_validity) &
                 df["Verification"].isin(allowed_verification) &
-                (df["time"] >= time_start) &
-                (df["time"] < time_end)
+                (df["time"] >= date_start) &
+                (df["time"] < date_end)
             )
             df = df.loc[mask]
             if df.empty:

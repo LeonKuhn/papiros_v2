@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import argparse
-import tempfile
 import tomllib
 from pathlib import Path
 from zipfile import ZipFile
@@ -30,12 +29,13 @@ def main():
         cfg = tomllib.load(source)
 
     # Include both configured boundary days
-    time_start = pd.Timestamp(cfg["time_start"]).normalize()
-    time_end = pd.Timestamp(cfg["time_end"]).normalize() + pd.Timedelta(days=1)
+    date_start = cfg["date_start"]
+    date_end = cfg["date_end"]
+    years = range(date_start.year, date_end.year)
 
     # determine the shared data directory
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
-    cams_ga_dir = data_dir / "cams-glob-ant"
+    cams_ga_dir = data_dir / "cams_glob_ant"
 
     # extract emission variables and CAMS-GLOB-ANT version
     variables = cfg["cams_glob_ant"]["variables"]
@@ -54,8 +54,7 @@ def main():
                 else:
                     print(f"Using extracted {output_dir}")
 
-    # select all datafiles based on the selection of variables, time_start, and time_end
-    years = range(time_start.year, pd.Timestamp(cfg["time_end"]).year + 1)
+    # select all datafiles based on the selection of variables, date_start, and date_end
     filenames = [version_dir / variable / f"CAMS-GLOB-ANT_v{cfg['cams_glob_ant']['version']}_{variable.replace('_', '-')}_{year}.nc" for variable in variables for year in years]
 
     # use station coordinates from the merged EEA dataset
@@ -71,7 +70,12 @@ def main():
         origin = pd.Timestamp(ds.time.attrs["units"].split(" since ", 1)[1])
         times = [origin + pd.DateOffset(months=month) for month in ds.time.values]
         ds = ds.assign_coords(time=times)
-        ds = ds.sel(time=(ds.time >= time_start.to_period("M").start_time) & (ds.time < time_end))
+
+        ds = ds.sel(
+            time=
+                (ds.time >= np.datetime64(date_start.replace(day=1))) &
+                (ds.time < np.datetime64(date_end))
+        )
 
         # crop to smallest domain countaining all stations
         lat_bounds = ds.indexes["lat"].get_indexer([latitudes.min().item(), latitudes.max().item()], method="nearest")
@@ -90,7 +94,7 @@ def main():
     ds = xr.open_mfdataset(filenames, preprocess=preprocess, decode_times=False, combine="by_coords", data_vars="all", coords="minimal", compat="override", join="outer")
 
     # write output file
-    output_fn = version_dir / "cams-glob-ant.nc"
+    output_fn = version_dir / "cams_glob_ant.nc"
     temporary_fn = output_fn.with_suffix(".nc.part")
     encoding = {name: {"zlib": True, "complevel": 1, "chunksizes": (1, ds.sizes["time"], ds.sizes["sector"])} for name in ds.data_vars}
     print(f"Writing {output_fn}")

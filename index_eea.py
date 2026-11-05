@@ -2,18 +2,18 @@
 
 import argparse
 import csv
+import json
 import re
 import tomllib
 from decimal import Decimal
 from glob import glob
 from pathlib import Path
-import json
+from time import monotonic
 
 import pandas as pd
 import pyarrow.parquet as pq
 from shapely.geometry import Point, Polygon
 
-from time import monotonic
 from shared import estimate_eta
 
 SCRIPT_DIR = Path(__file__).parent

@@ -3,7 +3,6 @@
 import argparse
 import os
 import tomllib
-from datetime import date
 from pathlib import Path
 
 import cdsapi
@@ -11,7 +10,6 @@ import yaml
 
 SCRIPT_DIR = Path(__file__).parent
 DATASET = "cams-global-emission-inventories"
-
 
 def main():
     """
@@ -38,9 +36,9 @@ def main():
         credentials = yaml.safe_load(credentials_file)
 
     # define the requested hourly time range, including both boundary days
-    start_date = date.fromisoformat(cfg["time_start"])
-    start_end = date.fromisoformat(cfg["time_end"])
-    years = [str(year) for year in range(start_date.year, start_end.year + 1)]
+    date_start = cfg["date_start"]
+    date_end = cfg["date_end"]
+    years = [str(year) for year in range(date_start.year, date_end.year + 1)]
 
     variables = cfg["cams_glob_ant"]["variables"]
     version = cfg["cams_glob_ant"]["version"]
@@ -48,7 +46,7 @@ def main():
     # create output directory
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
     version_str = f"v{version}"
-    output_dir = data_dir / "cams-glob-ant" / version_str
+    output_dir = data_dir / "cams_glob_ant" / version_str
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # request emission data, one pollutant at a time

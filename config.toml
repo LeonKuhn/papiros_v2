@@ -1,6 +1,6 @@
 # Shared settings. Both boundary days are included in full.
-time_start = "2018-01-01"
-time_end = "2025-12-31"
+date_start = 2018-01-01
+date_end = 2025-12-31
 
 # Optional geographic filter: polygon vertices as [longitude, latitude] in degrees.
 # List vertices counterclockwise along the boundary; repeat the first point to close it.
@@ -33,6 +33,27 @@ land_variables = ["t2m", "d2m", "sp", "u10", "v10", "ssrd", "swvl1", "snowc", "t
 version = 6.2
 variables = ["ammonia", "black_carbon", "carbon_monoxide", "nitrogen_oxides", "non_methane_vocs", "organic_carbon", "sulphur_dioxide"]
 
-#[tropomi]
-#products = ["no2", "co", "so2"]
+[tropomi]
+# For each product, define the requested variables.
+S5P_L2__NO2____HiR = [
+    "/PRODUCT/nitrogendioxide_tropospheric_column",
+    "/PRODUCT/qa_value",
+    "/PRODUCT/SUPPORT_DATA/INPUT_DATA/aerosol_index_354_388",
+    "/PRODUCT/SUPPORT_DATA/INPUT_DATA/cloud_pressure_crb",
+    "/PRODUCT/SUPPORT_DATA/INPUT_DATA/cloud_fraction_crb",
+    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/solar_zenith_angle",
+    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/solar_azimuth_angle",
+    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/viewing_zenith_angle",
+    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/viewing_azimuth_angle",
+
+]
+S5P_L2__CO_____HiR = [
+    "/PRODUCT/carbonmonoxide_total_column"
+]
+S5P_L2__HCHO___HiR = [
+    "/PRODUCT/formaldehyde_tropospheric_vertical_column"
+]
+S5P_L2__SO2____HiR = [
+    "/PRODUCT/sulfurdioxide_total_vertical_column"
+]
 

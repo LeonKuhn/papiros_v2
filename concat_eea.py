@@ -3,7 +3,7 @@
 import argparse
 import json
 import tomllib
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from time import monotonic
 
@@ -48,18 +48,21 @@ def main():
     input_filepaths = [eea_dir / "station_level" / f"{station}.nc" for station in index]
     input_filepaths = [path for path in input_filepaths if path.is_file()]
 
-    # extracte time_start and time_end
-    time_start = datetime.fromisoformat(str(cfg["time_start"])).replace(hour=0, minute=0, second=0, microsecond=0)
-    time_end = datetime.fromisoformat(str(cfg["time_end"])).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-    hours = int((time_end - time_start).total_seconds() / 3600)
-    units = f"hours since {time_start:%Y-%m-%d %H:%M:%S}"
+    # extracte date_start and date_end
+    date_start = cfg["date_start"]
+    date_end = cfg["date_end"]
+
+    # include last day
+    date_end = date_end + timedelta(days=1)
+    hours = int((date_end - date_start).total_seconds() / 3600)
+    units = f"hours since {date_start:%Y-%m-%d %H:%M:%S}"
 
     # beginning of merge routine;
     # also track station identifiers and the metadata/pollutant variables encountered
     stations, coordinates, pollutants = set(), set(), set()
     started = monotonic()
     print(f"Merging {len(input_filepaths)} station input_filepaths into {out_fn}")
-    print(f"UTC grid: {time_start} to {time_end} (exclusive), {hours} hourly timestamps")
+    print(f"UTC grid: {date_start} to {date_end - timedelta(days=1)} (inclusive), {hours} hourly timestamps")
 
     with netCDF4.Dataset(temporary_out_fn, "w") as output_ds:
 
@@ -92,7 +95,7 @@ def main():
                 time = input_ds["time"]
                 dates = netCDF4.num2date(time[:], time.units, getattr(time, "calendar", "standard"))
 
-                # `offset_hours` are hours since time_start
+                # `offset_hours` are hours since date_start
                 offset_hours = np.asarray(netCDF4.date2num(dates, units, "proleptic_gregorian"))
                 if not np.isfinite(offset_hours).all():
                     raise ValueError(f"Invalid timestamps in {input_fn}")

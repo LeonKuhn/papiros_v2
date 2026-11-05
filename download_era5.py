@@ -12,7 +12,6 @@ from dask.diagnostics import ProgressBar
 
 from shared import read_station_locations
 
-
 SCRIPT_DIR = Path(__file__).parent
 CHUNKS = "geo"  # "geo" optimises time-series access; "time" optimises spatial access.
 
@@ -60,9 +59,11 @@ def main():
         api_key = yaml.safe_load(credentials_file)["key"]
 
     # define the requested hourly time range, including both boundary days
-    start_date = cfg["time_start"]
-    end_date = cfg["time_end"]
-    time_range = pd.date_range(start_date, pd.Timestamp(end_date) + pd.Timedelta(days=1), freq="h", inclusive="left")
+    date_start = cfg["date_start"]
+    date_end = cfg["date_end"]
+
+    # convert to an hourly date_range, including every hour of the last day
+    date_range = pd.date_range(date_start, pd.Timestamp(date_end) + pd.Timedelta(days=1), freq="h", inclusive="left")
 
     # determine the shared data directory
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
@@ -97,7 +98,7 @@ def main():
                     with xr.open_dataset(output_fn) as downloaded_ds:
                         is_complete = (
                                 var in downloaded_ds.data_vars and
-                                time_range.isin(downloaded_ds.indexes["time"]).all() and
+                                date_range.isin(downloaded_ds.indexes["time"]).all() and
                                 downloaded_ds.indexes["station"].equals(pd.Index(stations))
                         )
 
@@ -130,9 +131,9 @@ def main():
 
                 for var in variables:
                     # select the requested dates and nearest grid point for each station
-                    ds_sel = ds[[var]].sel(time=slice(start_date, end_date))
+                    ds_sel = ds[[var]].sel(time=slice(date_range[0], date_range[-1]))
                     ds_sel = ds_sel.sel(latitude=latitudes, longitude=longitudes, method="nearest")
-                    if not time_range.isin(ds_sel.indexes["time"]).all():
+                    if not date_range.isin(ds_sel.indexes["time"]).all():
                         raise ValueError(f"{var}: archive does not cover the requested hourly time range")
 
                     # write to a temporary file and rename only after completion
