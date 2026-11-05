@@ -9,7 +9,7 @@ from time import monotonic
 import pandas as pd
 import pyarrow.parquet as pq
 
-from shared import estimate_eta
+from shared import estimate_eta, read_config
 
 SCRIPT_DIR = Path(__file__).parent
 SOURCE_UTC_OFFSET_HOURS = 1  # EEA hourly Parquet timestamps use fixed UTC+1.
@@ -45,8 +45,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
-    with args.config.open("rb") as source:
-        cfg = tomllib.load(source)
+
+    cfg = read_config(args.config)
 
     # Include both configured boundary days
     date_start = cfg["date_start"]

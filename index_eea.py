@@ -14,7 +14,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 from shapely.geometry import Point, Polygon
 
-from shared import estimate_eta
+from shared import estimate_eta, read_config
 
 SCRIPT_DIR = Path(__file__).parent
 STATION_IDENTIFIER = "Air Quality Station EoI Code" # metadata column used to identify stations across pollutants and instruments
@@ -215,8 +215,7 @@ def main():
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
 
-    with args.config.open("rb") as source:
-        cfg = tomllib.load(source)
+    cfg = read_config(args.config)
 
     # read spatial polygon
     vertices = cfg.get("spatial_polygon")

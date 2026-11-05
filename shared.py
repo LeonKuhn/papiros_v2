@@ -1,5 +1,6 @@
 """Collection of shared functions shared across modules."""
 
+import tomllib
 from datetime import timedelta
 from time import monotonic
 
@@ -29,3 +30,32 @@ def estimate_eta(started, completed, total):
         return "--:--:--"
     remaining = (monotonic() - started) / completed * (total - completed)
     return str(timedelta(seconds=int(remaining)))
+
+
+def read_config(fn):
+    """
+    Read a PAPIROS config file and run several assertions to ensure its validity.
+    PAPIROS uses the TOML langauge for its configuration files.
+    """
+
+    with open(fn, mode="rb") as source:
+        cfg = tomllib.load(source)
+
+    # run assertions to ensure a valid configuration
+    # date boundaries
+    assert cfg["date_start"] < cfg["date_end"], "date_start must be earlier than date_end"
+
+    # EEA pollutants
+    assert cfg["eea"]["pollutants"], "pollutants must not be empty"
+
+    # spatial polygon
+    polygon = cfg["spatial_polygon"]
+    assert isinstance(polygon, (list, tuple)) and len(polygon) >= 4, \
+        "spatial_polygon must have at least three vertices plus the repeated closing vertex"
+
+    assert all(-180 <= lon <= 180 and -90 <= lat <= 90 for lon, lat in polygon), \
+        "spatial_polygon longitude must be within [-180, 180] and latitude within [-90, 90]"
+
+    assert polygon[-1] == polygon[0], "spatial_polygon must be closed"
+
+    return cfg

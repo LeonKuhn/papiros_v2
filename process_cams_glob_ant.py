@@ -10,7 +10,7 @@ import pandas as pd
 import xarray as xr
 from dask.diagnostics import ProgressBar
 
-from shared import read_station_locations
+from shared import read_station_locations, read_config
 
 SCRIPT_DIR = Path(__file__).parent
 
@@ -25,8 +25,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
-    with args.config.open("rb") as source:
-        cfg = tomllib.load(source)
+
+    cfg = read_config(args.config)
 
     # Include both configured boundary days
     date_start = cfg["date_start"]

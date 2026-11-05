@@ -8,6 +8,8 @@ from pathlib import Path
 import cdsapi
 import yaml
 
+from shared import read_config
+
 SCRIPT_DIR = Path(__file__).parent
 DATASET = "cams-global-emission-inventories"
 
@@ -21,8 +23,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file")
     args = parser.parse_args()
-    with args.config.open("rb") as source:
-        cfg = tomllib.load(source)
+
+    cfg = read_config(args.config)
 
     # read the ADS API key from ADSAPI_RC or the default ~/.adsapirc
     adsapirc_path = Path(os.environ.get("ADSAPI_RC", "~/.adsapirc")).expanduser()

@@ -10,7 +10,7 @@ import xarray as xr
 import yaml
 from dask.diagnostics import ProgressBar
 
-from shared import read_station_locations
+from shared import read_station_locations, read_config
 
 SCRIPT_DIR = Path(__file__).parent
 CHUNKS = "geo"  # "geo" optimises time-series access; "time" optimises spatial access.
@@ -44,8 +44,7 @@ def main():
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
 
-    with args.config.open("rb") as source:
-        cfg = tomllib.load(source)
+    cfg = read_config(args.config)
 
     # read the CDS API key from CDSAPI_RC or the default ~/.cdsapirc
     cdsapirc_path = Path(os.environ.get("CDSAPI_RC", "~/.cdsapirc")).expanduser()

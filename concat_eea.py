@@ -10,7 +10,7 @@ from time import monotonic
 import netCDF4
 import numpy as np
 
-from shared import estimate_eta
+from shared import estimate_eta, read_config
 
 SCRIPT_DIR = Path(__file__).parent
 CHUNK_HOURS = 8760  # Hours per chunk; use None for the full time series.
@@ -31,8 +31,8 @@ def main():
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml",
                         help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
-    with args.config.open("rb") as f:
-        cfg = tomllib.load(f)
+
+    cfg = read_config(args.config)
 
     # determine input / output directories
     eea_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data") / "eea"
