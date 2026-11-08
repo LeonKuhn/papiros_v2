@@ -22,7 +22,6 @@ STEPS = (
     "process_cams_glob_ant",
 )
 
-
 def main():
     """
     Run the full data preparation pipeline.

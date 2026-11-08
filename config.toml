@@ -1,24 +1,26 @@
 # Shared settings. Both boundary days are included in full.
-date_start = 2018-01-01
+date_start = 2018-05-01
 date_end = 2025-12-31
 
 # Optional geographic filter: polygon vertices as [longitude, latitude] in degrees.
 # List vertices counterclockwise along the boundary; repeat the first point to close it.
 spatial_polygon = [
-    [10.0, 72.0],
-    [-11.0, 65.0],
-    [-11.0, 34.0],
-    [46.0, 34.0],
-    [46.0, 48.0],
-    [32.5, 72.0],
-    [10.0, 72.0],
+    [13.0, 70.5],
+    [-11.0, 56.5],
+    [-11.0, 34.5],
+    [45.0, 34.0],
+    [46.0, 42.0],
+    [31.0, 44.0],
+    [27.0, 52.0],
+    [33.5, 70.5],
+    [13.0, 70.5],
 ]
 
 # Optional shared data directory; default is data beside the scripts.
 # data_dir = "/path/to/data"
 
 [eea]
-pollutants = ["NO2", "NO", "O3", "CO", "PM2.5", "PM10"]
+pollutants = ["NO2", "NO", "O3", "CO", "PM2.5", "PM10", "SO2"]
 # Accepted observation quality flags during processing.
 validity = [1, 2, 4]
 verification = [1]
