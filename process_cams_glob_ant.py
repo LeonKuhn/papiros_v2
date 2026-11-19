@@ -2,12 +2,14 @@
 
 import argparse
 import tomllib
+import warnings
 from pathlib import Path
 from zipfile import ZipFile
 
 import numpy as np
 import pandas as pd
 import xarray as xr
+from dask.array import PerformanceWarning
 from dask.diagnostics import ProgressBar
 
 from shared import read_station_locations, read_config
@@ -91,7 +93,11 @@ def main():
         return emissions.to_dataset().sortby("sector")
 
     print("Building lazy multifile dataset")
-    ds = xr.open_mfdataset(filenames, preprocess=preprocess, decode_times=False, combine="by_coords", data_vars="all", coords="minimal", compat="override", join="outer")
+
+    # Mute a common, but harmless warning:
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=r"Increasing number of chunks by factor of \d+$", category=PerformanceWarning)
+        ds = xr.open_mfdataset(filenames, preprocess=preprocess, decode_times=False, combine="by_coords", data_vars="all", coords="minimal", compat="override", join="outer")
 
     # write output file
     output_fn = version_dir / "cams_glob_ant.nc"
