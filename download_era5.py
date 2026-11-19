@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 import xarray as xr
-import yaml
+import cdsapi
+
 from dask.diagnostics import ProgressBar
 
 from shared import read_station_locations, read_config
@@ -54,8 +55,7 @@ def main():
             "Create ~/.cdsapirc with your CDS API credentials, or set CDSAPI_RC to an existing credentials file.\n"
             "See https://cds.climate.copernicus.eu/how-to-api"
         )
-    with cdsapirc_path.open() as credentials_file:
-        api_key = yaml.safe_load(credentials_file)["key"]
+    api_key =  cdsapi.api.read_config(cdsapirc_path)["key"]
 
     # define the requested hourly time range, including both boundary days
     date_start = cfg["date_start"]

@@ -6,8 +6,6 @@ import tomllib
 from pathlib import Path
 
 import cdsapi
-import yaml
-
 from shared import read_config
 
 SCRIPT_DIR = Path(__file__).parent
@@ -26,7 +24,7 @@ def main():
 
     cfg = read_config(args.config)
 
-    # read the ADS API key from ADSAPI_RC or the default ~/.adsapirc
+    # read ADS credentials from ADSAPI_RC or the default ~/.adsapirc
     adsapirc_path = Path(os.environ.get("ADSAPI_RC", "~/.adsapirc")).expanduser()
     if not adsapirc_path.is_file():
         raise SystemExit(
@@ -34,8 +32,7 @@ def main():
             "Create ~/.adsapirc with your ADS API credentials, or set ADSAPI_RC to an existing credentials file.\n"
             "See https://ads.atmosphere.copernicus.eu/how-to-api"
         )
-    with adsapirc_path.open() as credentials_file:
-        credentials = yaml.safe_load(credentials_file)
+    credentials = cdsapi.api.read_config(adsapirc_path)
 
     # define the requested hourly time range, including both boundary days
     date_start = cfg["date_start"]

@@ -19,6 +19,8 @@ dependencies:
   - cartopy
   - shapely
   - pandas
+  - requests_oauthlib
+  - rasterio
 pip:
   tropomi_downloader_mpic
 
