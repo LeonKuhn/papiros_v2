@@ -10,17 +10,27 @@ from time import monotonic
 
 SCRIPT_DIR = Path(__file__).parent
 
-# Prepare the station dataset before scripts that extract data at its coordinates.
+# Define all steps of the pipeline
 STEPS = (
+    # all downlloads
     "download_eea",
+    "download_era5",
+    "download_cams_glob_ant",
+
+    # EEA processing
     "index_eea",
     "process_eea",
     "concat_eea",
-    "download_era5",
+
+    # ERA5 processing
     "merge_era5",
-    "download_cams_glob_ant",
+
+    # CAMS-GLOB-ANT processing
     "process_cams_glob_ant",
 )
+
+# Define which steps use multiprocessing
+WORKER_STEPS = {"process_eea", "concat_eea"}
 
 def main():
     """
@@ -36,7 +46,16 @@ def main():
         "--from-step", choices=STEPS, default=STEPS[0],
         help="Start at this step, assuming earlier outputs already exist",
     )
+    parser.add_argument(
+        "--workers", "-w", type=int,
+        help="Worker processes for multiprocessing steps (omit to use their defaults)",
+    )
     args = parser.parse_args()
+    worker_args = []
+    if args.workers is not None:
+        if args.workers < 1:
+            parser.error("--workers must be at least 1")
+        worker_args = ["--workers", str(args.workers)]
 
     # determine which steps will be run
     steps = STEPS[STEPS.index(args.from_step):]
@@ -55,6 +74,8 @@ def main():
     for e, step in enumerate(steps, start=1):
         print(f"[{e}/{len(steps)}] {step}")
         command = [sys.executable, SCRIPT_DIR / f"{step}.py", "--config", args.config]
+        if step in WORKER_STEPS:
+            command.extend(worker_args)
         step_start_time = monotonic()
         status = "completed"
 
@@ -70,6 +91,7 @@ def main():
                 + shlex.join([
                     sys.executable, str(Path(__file__).resolve()),
                     "--config", str(args.config), "--from-step", step,
+                    *worker_args,
                 ]),
                 file=sys.stderr,
             )
@@ -97,7 +119,6 @@ def main():
     print(f"  {'Total elapsed':<25} {str(timedelta(seconds=round(total_duration))):>10}")
 
     return exit_code
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
