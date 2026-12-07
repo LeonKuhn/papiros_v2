@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
 
+import argparse
 import os
 import tomllib
 from pathlib import Path
 from time import monotonic
-import argparse
 
 import numpy as np
 import xarray as xr
-from rasterio.io import MemoryFile
 from oauthlib.oauth2 import BackendApplicationClient
+from rasterio.io import MemoryFile
 from requests_oauthlib import OAuth2Session
 
 from shared import estimate_eta, read_station_locations, read_config, streetscale_raster, polygon_to_bbox, subselect_raster_at_center
-
 
 SCRIPT_DIR = Path(__file__).parent
 URL = "https://sh.dataspace.copernicus.eu/process/v1"
