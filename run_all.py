@@ -28,10 +28,13 @@ STEPS = (
 
     # CAMS-GLOB-ANT processing
     "process_cams_glob_ant",
+
+    # OSMlanduse
+    "process_osmlu"
 )
 
 # Define which steps use multiprocessing
-WORKER_STEPS = {"process_eea", "concat_eea"}
+WORKER_STEPS = {"process_eea", "concat_eea", "process_osmlu"}
 
 def main():
     """
