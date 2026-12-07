@@ -12,10 +12,11 @@ SCRIPT_DIR = Path(__file__).parent
 
 # Define all steps of the pipeline
 STEPS = (
-    # all downlloads
+    # all downloads
     "download_eea",
     "download_era5",
     "download_cams_glob_ant",
+    "download_copernicus_dem"
 
     # EEA processing
     "index_eea",

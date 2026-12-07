@@ -16,6 +16,11 @@ spatial_polygon = [
     [13.0, 70.5],
 ]
 
+[raster]
+# Raster resolution and extent in degrees
+resolution = 0.0001
+extent = 0.02
+
 # Optional shared data directory; default is data beside the scripts.
 # data_dir = "/path/to/data"
 

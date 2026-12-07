@@ -4,6 +4,7 @@ import tomllib
 from datetime import timedelta
 from time import monotonic
 
+import numpy as np
 import xarray as xr
 
 
@@ -59,3 +60,52 @@ def read_config(fn):
     assert polygon[-1] == polygon[0], "spatial_polygon must be closed"
 
     return cfg
+
+
+def polygon_to_bbox(polygon):
+    """
+    Return the smallest bbox containing the polygon as (lon_min, lat_min, lon_max, lat_max).
+    """
+
+    # Find the coordinate extremes across all polygon vertices.
+    longitudes, latitudes = zip(*polygon)
+    return min(longitudes), min(latitudes), max(longitudes), max(latitudes)
+
+
+def streetscale_raster(bbox, resolution):
+    """
+    For a given bbox (lon_min, lat_min, lon_max, lat_max) and resolution (in degrees),
+    return the lat/lon coordinate grids as separate 1D arrays.
+    """
+
+    lon_min, lat_min, lon_max, lat_max = bbox
+
+    lons = np.arange(lon_min, lon_max + resolution / 2, resolution)
+    lats = np.arange(lat_min, lat_max + resolution / 2, resolution)
+
+    lon, lat = np.meshgrid(lons, lats, sparse=True)
+
+    return lon, lat
+
+
+def subselect_raster_at_center(raster, center_lon, center_lat, raster_extent):
+    """
+    Returns the 2D coordinate arrays of a window of extent `raster_extent` within the streetscale raster
+    centered around `center_lon` and `center_lat`
+    """
+
+    # Find the coordinate indices inside the centered bounds.
+    half_extent = raster_extent / 2
+    raster_lon, raster_lat = raster
+    lon_axis, lat_axis = raster_lon[0], raster_lat[:, 0]
+    lon_start = lon_axis.searchsorted(center_lon - half_extent)
+    lon_stop = lon_axis.searchsorted(center_lon + half_extent, side="right")
+    lat_start = lat_axis.searchsorted(center_lat - half_extent)
+    lat_stop = lat_axis.searchsorted(center_lat + half_extent, side="right")
+
+    # Return the selected axes as a 2D grid.
+    return np.meshgrid(lon_axis[lon_start:lon_stop], lat_axis[lat_start:lat_stop], copy=False)
+
+
+
+
