@@ -172,7 +172,7 @@ def main():
     started = monotonic()
     total = len(stations)
     for i, (s, lat, lon) in enumerate(station_locations, start=1):
-        output_fn = f"{out_dir / s}.nc"
+        output_fn = out_dir / f"{s}.nc"
         print(f"ETA {estimate_eta(started, i - 1, total)} | [{i}/{total}] {output_fn}")
 
         # slice the shared grid to the coordinate points inside the station bbox.

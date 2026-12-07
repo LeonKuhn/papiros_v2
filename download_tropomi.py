@@ -23,7 +23,7 @@ def main():
 
     cfg = read_config(args.config)
 
-    # Define the requested date range, including both boundary days.
+    # define the requested date range, including both boundary days.
     date_start = cfg["date_start"]
     date_end = cfg["date_end"]
     products = cfg["tropomi"]
@@ -32,7 +32,7 @@ def main():
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
     output_dir = data_dir / "tropomi"
 
-    # Send earthaccess's progress bars to stdout alongside download messages.
+    # send earthaccess's progress bars to stdout alongside download messages.
     for product in products:
         download(
             product,
