@@ -24,6 +24,34 @@ extent = 0.02
 # Optional shared data directory; default is data beside the scripts.
 # data_dir = "/path/to/data"
 
+# Group OSM highway classes into reasonable groups
+# (A list of available tags is stored in data/osm/road_types after running the OSM processing pipeline)
+[osm.highway_groups]
+motorways_and_trunks    = ["motorway", "motorway_link", "trunk", "trunk_link"]
+primary                 = ["primary", "primary_link"]
+secondary               = ["secondary", "secondary_link"]
+tertiary                = ["tertiary", "tertiary_link"]
+unclassified            = [ "unclassified", "unclassified_link"]
+local_streets           = ["residential", "living_street"]
+bus_and_special_use     = ["busway", "bus_guideway", "raceway", "escape", "service", "alley"]
+walking_and_cycling     = ["footway", "cycleway", "path", "pedestrian", "bridleway", "steps", "sidewalk", "trail", "via_ferrata"]
+
+other_or_unknown        = [] # Fallback for highway tags absent from the groups above.
+
+[osmlu.land_use_groups]
+# OSMlanduse legend codes grouped as land-use predictors.
+# Refer to data/osmlu/downloaded/classification_and_style/qgis_osmlanduse_classes_colormap.clr)
+urban_fabric                = [11]
+industry_commerce_transport = [12]
+mining_waste_construction   = [13]
+managed_green_space         = [14]
+cropland                    = [21, 22]
+pastures                    = [23]
+forests                     = [31]
+shrub_and_herbaceous        = [32]
+sparse_or_bare_ground       = [33]
+water_and_wetlands          = [5, 41, 42]
+
 [eea]
 pollutants = ["NO2", "NO", "O3", "CO", "PM2.5", "PM10", "SO2"]
 # Accepted observation quality flags during processing.
