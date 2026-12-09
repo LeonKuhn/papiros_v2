@@ -89,11 +89,9 @@ def main():
     # build xarray dataset
     ds = xr.Dataset.from_dataframe(rows).set_coords(("longitude", "latitude"))
 
-    # strip the unit suffix and record metadata
+    # record metadata for the original catalogue variables
     for variable in variables:
         ds[variable].attrs["units"] = "kt/year"
-    variable_names = {variable: variable.removesuffix("_kty") for variable in variables}
-    ds = ds.rename(variable_names)
     ds["longitude"].attrs["units"] = "degrees_east"
     ds["latitude"].attrs["units"] = "degrees_north"
     ds.attrs.update(year=2021, source=input_fn.name)
@@ -108,8 +106,7 @@ def main():
     grid = streetscale_raster(polygon_to_bbox(cfg["spatial_polygon"]), resolution)
     stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
 
-    raster_variables = list(variable_names.values())
-    encoding = {variable: {"zlib": True, "complevel": 4} for variable in raster_variables}
+    encoding = {variable: {"zlib": True, "complevel": 4} for variable in variables}
 
     # write one raster per station through a temporary file
     started = monotonic()
@@ -117,7 +114,7 @@ def main():
     for completed, (station, lat, lon) in enumerate(locations, start=1):
 
         grid_lon, grid_lat = subselect_raster_at_center(grid, lon, lat, extent)
-        station_raster = rasterize_emissions(ds, grid_lon[0, :], grid_lat[:, 0], raster_variables)
+        station_raster = rasterize_emissions(ds, grid_lon[0, :], grid_lat[:, 0], variables)
         station_out_fn = raster_dir / f"{station}.nc"
 
         with TemporaryDirectory(dir=raster_dir) as temp_dir:
@@ -125,7 +122,7 @@ def main():
             station_raster.to_netcdf(partial_fn, engine="netcdf4", encoding=encoding)
             partial_fn.replace(station_out_fn)
 
-        print(f"ETA {estimate_eta(started, completed, len(stations))} | [{completed}/{len(stations)}] {station_out_fn}", flush=True)
+        print(f"ETA {estimate_eta(started, completed, len(stations))} | [{completed}/{len(stations)}] {station_out_fn}")
 
 
 if __name__ == "__main__":
