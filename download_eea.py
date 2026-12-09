@@ -133,8 +133,7 @@ def main():
 
     # parse arguments and load config
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml",
-                        help="Path to the TOML configuration file (default: config.toml beside this script)")
+    parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
     args = parser.parse_args()
     with args.config.open("rb") as f:
         cfg = tomllib.load(f)

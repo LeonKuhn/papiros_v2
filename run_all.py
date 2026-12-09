@@ -26,6 +26,9 @@ STEPS = (
     # ERA5 processing
     "merge_era5",
 
+    # CAMS-GLOB-ANT processing
+    "cams_glob_ant",
+
     # CORSO processing
     "process_corso",
 

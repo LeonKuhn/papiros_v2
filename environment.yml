@@ -22,6 +22,9 @@ dependencies:
   - pandas
   - requests_oauthlib
   - rasterio
-pip:
-  tropomi_downloader_mpic
+  - osmium-tool
+  - pip
+  - pip:
+      - harmony-py>=1.9
+      - tropomi_downloader_mpic
 
