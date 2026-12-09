@@ -8,6 +8,8 @@ from datetime import timedelta
 from pathlib import Path
 from time import monotonic
 
+# todo all scripts in the project are not aligned with respect to "--force" option. Should be the same for all...
+
 SCRIPT_DIR = Path(__file__).parent
 
 # Define all steps of the pipeline
@@ -16,7 +18,7 @@ STEPS = (
     "download_eea",
     "download_era5",
     "download_cams_glob_ant",
-    "download_copernicus_dem"
+    "download_copernicus_dem",
 
     # EEA processing
     "index_eea",
