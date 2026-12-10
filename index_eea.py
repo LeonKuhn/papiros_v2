@@ -257,8 +257,6 @@ def main():
     # report the saved index location and number of indexed stations
     print(f"\nSaved {len(index)} stations to {index_path}")
 
-    # todo it mike make sense to save a version of the index UNFILTERED, so the choice of the spatial polygon is easier to justify.
-
     # count warnings from the report; a station conflict has one row per affected file
     warning_counts = {"station": 0, "sampling point": 0}
     conflicting_stations = set()
