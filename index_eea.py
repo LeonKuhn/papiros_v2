@@ -4,7 +4,6 @@ import argparse
 import csv
 import json
 import re
-import tomllib
 from decimal import Decimal
 from glob import glob
 from pathlib import Path
@@ -213,12 +212,13 @@ def main():
     # parse arguments
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
+    parser.add_argument("--ignore_polygon", action="store_true", help="Skip filtering stations by the configured spatial polygon (helpful to obtain an index of all stations)")
     args = parser.parse_args()
 
     cfg = read_config(args.config)
 
     # read spatial polygon
-    vertices = cfg.get("spatial_polygon")
+    vertices = None if args.ignore_polygon else cfg.get("spatial_polygon")
     polygon = Polygon(vertices) if vertices is not None else None
 
     # determine the shared directory for downloaded and station_level data
@@ -256,6 +256,8 @@ def main():
 
     # report the saved index location and number of indexed stations
     print(f"\nSaved {len(index)} stations to {index_path}")
+
+    # todo it mike make sense to save a version of the index UNFILTERED, so the choice of the spatial polygon is easier to justify.
 
     # count warnings from the report; a station conflict has one row per affected file
     warning_counts = {"station": 0, "sampling point": 0}
