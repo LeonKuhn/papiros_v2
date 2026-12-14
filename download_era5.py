@@ -2,13 +2,11 @@
 
 import argparse
 import os
-import tomllib
 from pathlib import Path
 
+import cdsapi
 import pandas as pd
 import xarray as xr
-import cdsapi
-
 from dask.diagnostics import ProgressBar
 
 from shared import read_station_locations, read_config

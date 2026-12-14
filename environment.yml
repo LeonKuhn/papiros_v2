@@ -13,6 +13,7 @@ dependencies:
   - xarray
   - netcdf4
   - dask
+  - tqdm
   - zarr
   - fsspec
   - aiohttp
@@ -20,6 +21,8 @@ dependencies:
   - cartopy
   - shapely
   - pandas
+  - geopandas-base
+  - pyogrio
   - requests_oauthlib
   - rasterio
   - osmium-tool

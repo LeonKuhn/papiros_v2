@@ -19,19 +19,19 @@ spatial_polygon = [
 [raster]
 # Raster resolution and extent in degrees
 resolution = 0.0001
-extent = 0.02
+extent = 0.0256
 
 # Optional shared data directory; default is data beside the scripts.
 # data_dir = "/path/to/data"
 
-# Group OSM highway classes into reasonable groups
+# Group OSM highway classes into reasonable groups.
 # (A list of available tags is stored in data/osm/road_types after running the OSM processing pipeline)
-[osm.highway_groups]
+[osm.street_groups]
 motorways_and_trunks    = ["motorway", "motorway_link", "trunk", "trunk_link"]
 primary                 = ["primary", "primary_link"]
 secondary               = ["secondary", "secondary_link"]
 tertiary                = ["tertiary", "tertiary_link"]
-unclassified            = [ "unclassified", "unclassified_link"]
+unclassified            = ["unclassified", "unclassified_link"]
 local_streets           = ["residential", "living_street"]
 bus_and_special_use     = ["busway", "bus_guideway", "raceway", "escape", "service", "alley"]
 walking_and_cycling     = ["footway", "cycleway", "path", "pedestrian", "bridleway", "steps", "sidewalk", "trail", "via_ferrata"]
@@ -39,7 +39,7 @@ walking_and_cycling     = ["footway", "cycleway", "path", "pedestrian", "bridlew
 other_or_unknown        = [] # Fallback for highway tags absent from the groups above.
 
 [osmlu.land_use_groups]
-# OSMlanduse legend codes grouped as land-use predictors.
+# Group OSMlanduse codes as land-use predictors.
 # Refer to data/osmlu/downloaded/classification_and_style/qgis_osmlanduse_classes_colormap.clr)
 urban_fabric                = [11]
 industry_commerce_transport = [12]
@@ -67,6 +67,16 @@ land_variables = ["t2m", "d2m", "sp", "u10", "v10", "ssrd", "swvl1", "snowc", "t
 # ADS variable names; downloads contain the global grid for each complete year.
 version = 6.2
 variables = ["ammonia", "black_carbon", "carbon_monoxide", "nitrogen_oxides", "non_methane_vocs", "organic_carbon", "sulphur_dioxide"]
+
+# Group CAMS emission sectors into reasonable groups
+[cams_glob_ant.sector_groups]
+transport           = ["tro"]
+transport_nonroad   = ["tnr"]
+ship                = ["shp"]
+agriculture         = ["ags", "agl", "awb"]
+industry_and_energy = ["ind", "ref", "ene", "fef"]
+residential         = ["res"]
+other               = ["com", "slv", "swd"]
 
 [corso]
 filename = "corso_ps_catalogue_v2.6.1.csv"

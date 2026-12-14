@@ -4,6 +4,7 @@ import argparse
 import os
 import tomllib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 import numpy as np
@@ -145,6 +146,7 @@ def main():
     # parse arguments and load config
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file (default: config.toml beside this script)")
+    parser.add_argument("--force_redownload", action="store_true", help="Download every station again and replace existing files")
     args = parser.parse_args()
 
     cfg = read_config(args.config)
@@ -161,18 +163,24 @@ def main():
     raster = streetscale_raster(raster_bbox, cfg["raster"]["resolution"])
     raster_extent = cfg["raster"]["extent"]
 
-    # authenticate
-    oauth = get_oauth()
-
     # use station coordinates from the merged EEA dataset
     stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
 
-    # Track stations through download, interpolation, and file writing.
-    station_locations = zip(stations, latitudes.values, longitudes.values)
+    # skip completed station files unless a fresh download was requested
+    pending = []
+    for station, lat, lon in zip(stations, latitudes.values, longitudes.values):
+        output_fn = out_dir / f"{station}.nc"
+        if args.force_redownload or not output_fn.is_file():
+            pending.append((output_fn, lat, lon))
+    print(f"Skipping {len(stations) - len(pending):,} existing DEM files. {len(pending):,} stations to download.")
+    if not pending:
+        return
+
+    # authenticate and estimate progress from the remaining downloads
+    oauth = get_oauth()
     started = monotonic()
-    total = len(stations)
-    for i, (s, lat, lon) in enumerate(station_locations, start=1):
-        output_fn = out_dir / f"{s}.nc"
+    total = len(pending)
+    for i, (output_fn, lat, lon) in enumerate(pending, start=1):
         print(f"ETA {estimate_eta(started, i - 1, total)} | [{i}/{total}] {output_fn}")
 
         # slice the shared grid to the coordinate points inside the station bbox.
@@ -193,8 +201,11 @@ def main():
         # interpolate to the station grid
         station_dem = ds.interp(longitude=target_lon, latitude=target_lat, method="linear")
 
-        # write results to disk
-        station_dem.to_netcdf(output_fn)
+        # publish only after the station file has been written completely
+        with TemporaryDirectory(dir=out_dir) as temp_dir:
+            temporary = Path(temp_dir) / output_fn.name
+            station_dem.to_netcdf(temporary)
+            temporary.replace(output_fn)
 
 
 if __name__ == "__main__":

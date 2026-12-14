@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import argparse
-import tomllib
 from pathlib import Path
 
 import xarray as xr
