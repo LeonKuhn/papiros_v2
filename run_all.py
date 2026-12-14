@@ -19,6 +19,7 @@ STEPS = (
     "download_era5",
     "download_cams_glob_ant",
     "download_copernicus_dem",
+    "download_osm"
 
     # EEA processing
     "index_eea",
@@ -36,10 +37,16 @@ STEPS = (
 
     # OSMlanduse
     "process_osmlu"
+    
+    # OSM
+    "pbg_to_gpkg"
+    "collect_gpkg_road_types"
+    "crop_and_rasterize_osm"
+    "assemble_geocubes"
 )
 
 # Define which steps use multiprocessing
-WORKER_STEPS = {"process_eea", "concat_eea", "process_osmlu"}
+WORKER_STEPS = {"process_eea", "concat_eea", "process_osmlu", "crop_and_rasterize_osm", "assemble_geocubes"}
 
 def main():
     """
