@@ -2,10 +2,10 @@
 
 import argparse
 import os
-import tomllib
 from pathlib import Path
 
 import cdsapi
+
 from shared import read_config
 
 SCRIPT_DIR = Path(__file__).parent

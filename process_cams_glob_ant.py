@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import argparse
-import tomllib
 import warnings
 from pathlib import Path
 from zipfile import ZipFile
@@ -33,7 +32,7 @@ def main():
     # Include both configured boundary days
     date_start = cfg["date_start"]
     date_end = cfg["date_end"]
-    years = range(date_start.year, date_end.year)
+    years = range(date_start.year, date_end.year + 1)
 
     # determine the shared data directory
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
@@ -50,11 +49,12 @@ def main():
 
         with ZipFile(archive_path) as archive:
             for member in archive.infolist():
-                if not (output_dir / member.filename).exists():
-                    print(f"Extracting {output_dir}")
+                member_path = output_dir / member.filename
+                if not member_path.exists():
+                    print(f"Extracting {member_path}")
                     archive.extract(member, output_dir)
                 else:
-                    print(f"Using extracted {output_dir}")
+                    print(f"Using extracted {member_path}")
 
     # select all datafiles based on the selection of variables, date_start, and date_end
     filenames = [version_dir / variable / f"CAMS-GLOB-ANT_v{cfg['cams_glob_ant']['version']}_{variable.replace('_', '-')}_{year}.nc" for variable in variables for year in years]
@@ -76,7 +76,7 @@ def main():
         ds = ds.sel(
             time=
                 (ds.time >= np.datetime64(date_start.replace(day=1))) &
-                (ds.time < np.datetime64(date_end))
+                (ds.time <= np.datetime64(date_end))
         )
 
         # crop to smallest domain countaining all stations
