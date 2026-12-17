@@ -5,6 +5,7 @@ import warnings
 from pathlib import Path
 from zipfile import ZipFile
 
+import dask.array as da
 import numpy as np
 import pandas as pd
 import xarray as xr
@@ -14,11 +15,31 @@ from dask.diagnostics import ProgressBar
 from shared import read_station_locations, read_config
 
 SCRIPT_DIR = Path(__file__).parent
+CHUNK_HOURS = 8760
+
+
+def expand_to_hourly_grid(cams_ds, hours):
+    """
+    Repeat each monthly value for all hours of that month, preserving missing months.
+    """
+
+    # Map each hour to its calendar month, including partial months at either end.
+    months = hours.to_period("M").to_timestamp()
+    unique_months = months.unique()
+    monthly = cams_ds.reindex(time=unique_months).transpose("station", "time").chunk(station=128, time=-1)
+
+    # Chunk the index so Dask expands one block of hours at a time.
+    month_index = da.from_array(unique_months.get_indexer(months), chunks=CHUNK_HOURS)
+    hourly = xr.Dataset(coords={"station": monthly.station, "time": hours})
+    for name, data in monthly.data_vars.items():
+        hourly[name] = (("station", "time"), da.take(data.data, month_index, axis=1), data.attrs)
+
+    return hourly
 
 
 def main():
     """
-    Download global CAMS-GLOB-ANT emissions from the Atmosphere Data Store.
+    Group monthly CAMS-GLOB-ANT emissions and expand them to hourly station series.
     See https://ads.atmosphere.copernicus.eu/datasets/cams-global-emission-inventories?tab=download
     """
 
@@ -29,7 +50,7 @@ def main():
 
     cfg = read_config(args.config)
 
-    # Include both configured boundary days
+    # determine the time range to be processed
     date_start = cfg["date_start"]
     date_end = cfg["date_end"]
     years = range(date_start.year, date_end.year + 1)
@@ -65,7 +86,7 @@ def main():
     def preprocess(ds):
         """
         Preprocessing function for open_mfdataset.
-        Decodes monthly timestamps, crops to smallest domain containing all stations, and select at the station coordinates.
+        Decodes monthly timestamps, crops to smallest domain containing all stations, and selects at the station coordinates.
         """
 
         # decode monthly timestamps
@@ -87,29 +108,40 @@ def main():
         ds = ds.isel(lat=slice(lat_bounds.min(), lat_bounds.max() + 1), lon=slice(lon_bounds.min(), lon_bounds.max() + 1))
         ds = ds.sel(lat=latitudes, lon=longitudes, method="nearest")
 
-        # determine variable name from the filename
-        var_name = Path(ds.encoding["source"]).parent.name
-        emissions = ds.to_array(dim="sector", name=var_name)
-        return emissions.to_dataset().sortby("sector")
+        # Align sector codes across species when combining files.
+        species = Path(ds.encoding["source"]).parent.name
+        return ds.to_array(dim="sector", name=species).to_dataset().sortby("sector")
 
     print("Building lazy multifile dataset")
 
     # Mute a common, but harmless warning:
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=r"Increasing number of chunks by factor of \d+$", category=PerformanceWarning)
-        ds = xr.open_mfdataset(filenames, preprocess=preprocess, decode_times=False, combine="by_coords", data_vars="all", coords="minimal", compat="override", join="outer")
+        source = xr.open_mfdataset(filenames, preprocess=preprocess, decode_times=False, combine="by_coords", data_vars="all", coords="minimal", compat="override", join="outer")
 
-    # write output file
+    # Sum after alignment because some species lack individual sectors.
+    grouped = {}
+    for species, groups in variables.items():
+        for sectors in groups:
+            group = "_".join(sectors)
+            values = source[species].sel(sector=sectors).sum("sector", min_count=1, keep_attrs=True)
+            grouped[f"{species}_{group}"] = values.assign_attrs(sector_group=group, component_sectors=" ".join(sectors))
+
+    # Include every hour through 23:00 on the final configured day.
+    hours = pd.date_range(date_start, pd.Timestamp(date_end) + pd.Timedelta(days=1), freq="h", inclusive="left")
+    ds = expand_to_hourly_grid(xr.Dataset(grouped), hours)
+
+    # Match the hourly chunk layout used during assembly.
     output_fn = version_dir / "cams_glob_ant.nc"
     temporary_fn = output_fn.with_suffix(".nc.part")
-    encoding = {name: {"zlib": True, "complevel": 1, "chunksizes": (1, ds.sizes["time"], ds.sizes["sector"])} for name in ds.data_vars}
+    encoding = {name: {"zlib": True, "complevel": 1, "chunksizes": (1, min(CHUNK_HOURS, ds.sizes["time"]))} for name in ds.data_vars}
     print(f"Writing {output_fn}")
     try:
         with ProgressBar():
             ds.to_netcdf(temporary_fn, mode="w", encoding=encoding)
         temporary_fn.replace(output_fn)
     finally:
-        ds.close()
+        source.close()
         temporary_fn.unlink(missing_ok=True)
 
 if __name__ == "__main__":

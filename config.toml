@@ -64,45 +64,88 @@ single_level_variables = ["blh", "u100", "v100"]
 land_variables = ["t2m", "d2m", "sp", "u10", "v10", "ssrd", "swvl1", "snowc", "tp"]
 
 [cams_glob_ant]
-# ADS variable names; downloads contain the global grid for each complete year.
 version = 6.2
-variables = ["ammonia", "black_carbon", "carbon_monoxide", "nitrogen_oxides", "non_methane_vocs", "organic_carbon", "sulphur_dioxide"]
 
-# Group CAMS emission sectors into reasonable groups
-[cams_glob_ant.sector_groups]
-transport           = ["tro"]
-transport_nonroad   = ["tnr"]
-ship                = ["shp"]
-agriculture         = ["ags", "agl", "awb"]
-industry_and_energy = ["ind", "ref", "ene", "fef"]
-residential         = ["res"]
-other               = ["com", "slv", "swd"]
+[cams_glob_ant.variables]
+# Each inner list produces one column. The CAMS total (sum) includes all sectors, even those omitted below.
+# Industry and refineries share CAMS hourly and weekly profiles. Keep power generation (ene) separate.
+# For NMVOCs, retain distinct source mixtures from industry, refineries, fugitive emissions, solvents and waste.
+ammonia           = [["sum"], ["ags"], ["agl"], ["tro"]]
+black_carbon      = [["sum"], ["tro"], ["res"], ["com"], ["ind", "ref"]]
+carbon_monoxide   = [["sum"], ["tro"], ["res"], ["ind", "ref"], ["ene"]]
+nitrogen_oxides   = [["sum"], ["tro"], ["shp"], ["res"], ["com"], ["ind", "ref"], ["ene"], ["ags"]]
+non_methane_vocs  = [["sum"], ["tro"], ["res"], ["ind"], ["ref"], ["fef"], ["slv"], ["swd"]]
+organic_carbon    = [["sum"], ["res"], ["ind", "ref"], ["awb"]]
+sulphur_dioxide   = [["sum"], ["shp"], ["res"], ["ind", "ref"], ["ene"]]
 
 [corso]
 filename = "corso_ps_catalogue_v2.6.1.csv"
 variables = ["nox_kty", "sox_kty", "co_kty"]
 
-[tropomi]
-# For each product, define the requested variables.
-S5P_L2__NO2____HiR = [
-    "/PRODUCT/nitrogendioxide_tropospheric_column",
-    "/PRODUCT/qa_value",
-    "/PRODUCT/SUPPORT_DATA/INPUT_DATA/aerosol_index_354_388",
-    "/PRODUCT/SUPPORT_DATA/INPUT_DATA/cloud_pressure_crb",
-    "/PRODUCT/SUPPORT_DATA/INPUT_DATA/cloud_fraction_crb",
-    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/solar_zenith_angle",
-    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/solar_azimuth_angle",
-    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/viewing_zenith_angle",
-    "/PRODUCT/SUPPORT_DATA/GEOLOCATIONS/viewing_azimuth_angle",
+# All bands are downloaded and processed. Set drop = true to omit a band only from the final NetCDF.
+# Variables marked with drop = true will be downloaded and used for processing, but omitted from the final output.
+[satellite_gee.tropomi]
+cloud = [
+    {name = "cloud_fraction"},
+    {name = "cloud_top_pressure"},
+    {name = "cloud_base_pressure"},
+    {name = "cloud_optical_depth"},
+    {name = "sensor_zenith_angle", drop = true},
+    {name = "solar_zenith_angle", drop = true},
+]
+NO2 = [
+    {name = "tropospheric_NO2_column_number_density"},
+    {name = "sensor_zenith_angle"},
+    {name = "solar_zenith_angle"},
+    {name = "cloud_fraction"}  # L3_NO2 uses cloud_fraction_crb_nitrogendioxide_window from Level 2.
+]
+CO = [
+    {name = "CO_column_number_density"},
+    {name = "cloud_height"},
+    {name = "sensor_zenith_angle", drop = true},
+    {name = "solar_zenith_angle", drop = true},
+]
+HCHO = [
+    {name = "tropospheric_HCHO_column_number_density"},
+    {name = "cloud_fraction"},  # maps to cloud_fraction_crb
+    {name = "sensor_zenith_angle", drop = true},
+    {name = "solar_zenith_angle", drop = true},
+]
+SO2 = [
+    {name = "SO2_column_number_density"},
+    {name = "cloud_fraction"},  # maps to cloud_fraction_crb
+    {name = "sensor_zenith_angle", drop = true},
+    {name = "solar_zenith_angle", drop = true},
+]
 
+[satellite_gee.modis]
+MCD19A2 = [
+    {name = "Optical_Depth_047"},
+    {name = "Optical_Depth_055"},
+    {name = "AOD_QA", drop = true},
+    {name = "cosSZA"},
+    {name = "cosVZA"},
+    {name = "Scattering_Angle"},
 ]
-S5P_L2__CO_____HiR = [
-    "/PRODUCT/carbonmonoxide_total_column"
-]
-S5P_L2__HCHO___HiR = [
-    "/PRODUCT/formaldehyde_tropospheric_vertical_column"
-]
-S5P_L2__SO2____HiR = [
-    "/PRODUCT/sulfurdioxide_total_vertical_column"
-]
+
+# Use Product.variable for each filter.
+[satellite_filters]
+# Solar/Sensor zenith angles in degrees
+cloud.solar_zenith_angle    = {max=75.0}
+cloud.sensor_zenith_angle   = {max=56.0}
+NO2.solar_zenith_angle      = {max=75.0}
+NO2.sensor_zenith_angle     = {max=56.0}
+CO.solar_zenith_angle       = {max=75.0}
+CO.sensor_zenith_angle      = {max=56.0}
+HCHO.solar_zenith_angle     = {max=75.0}
+HCHO.sensor_zenith_angle    = {max=56.0}
+SO2.solar_zenith_angle      = {max=75.0}
+SO2.sensor_zenith_angle     = {max=56.0}
+MCD19A2.solar_zenith_angle  = {max=75.0}
+MCD19A2.sensor_zenith_angle = {max=60.0}
+
+# MCD19A2 filters on decoded AOD_QA fields.
+# AOD_QA is a bitmask, codes can be read here: https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MCD19A2_GRANULES#bands
+MCD19A2.AOD_QA.aod_quality = {allowed=[0]}  # Bits 8–11, best retrieval quality
+MCD19A2.AOD_QA.cloud_mask = {allowed=[1]}   # Bits 0–2, clear-sky conditions
 

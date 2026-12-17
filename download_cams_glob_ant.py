@@ -39,7 +39,7 @@ def main():
     date_end = cfg["date_end"]
     years = [str(year) for year in range(date_start.year, date_end.year + 1)]
 
-    variables = cfg["cams_glob_ant"]["variables"]
+    variables = cfg["cams_glob_ant"]["variables"].keys()
     version = cfg["cams_glob_ant"]["version"]
 
     # create output directory

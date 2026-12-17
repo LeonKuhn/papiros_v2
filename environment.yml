@@ -8,6 +8,7 @@ dependencies:
   - pyyaml
   - requests
   - numpy
+  - matplotlib-base
   - scipy
   - pyarrow
   - xarray
@@ -17,7 +18,6 @@ dependencies:
   - zarr
   - fsspec
   - aiohttp
-  - earthaccess
   - cartopy
   - shapely
   - pandas
@@ -28,6 +28,5 @@ dependencies:
   - osmium-tool
   - pip
   - pip:
+      - earthengine-api
       - harmony-py>=1.9
-      - tropomi_downloader_mpic
-

@@ -207,6 +207,8 @@ def main():
 
     This index groups all sampling points belonging to one station, and tracks selected metadata (`METADATA_COLUMNS`).
     The index and an metadata conflict report are saved under <data_dir>/eea.
+
+    The --ignore_polygon option allows to skip the spatial polygon defined in `config.toml` to process all available stations.
     """
 
     # parse arguments
