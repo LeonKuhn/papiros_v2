@@ -425,6 +425,14 @@ def plot_coverage(output_dir, coverage):
         print(f"Coverage figure saved to {figure_path.resolve()}")
 
 
+def satellite_long_name(name):
+    """
+    Helper function to change a variable's long name to sentence-case.
+    """
+    words = name.split("_")
+    return " ".join(word if word.isupper() else word.capitalize() if i == 0 else word.lower() for i, word in enumerate(words))
+
+
 def save_product(ds, product, destination, mode):
     """
     Write one product to the combined NetCDF-4 file.
@@ -435,7 +443,9 @@ def save_product(ds, product, destination, mode):
     output.attrs = {key: ds.attrs[key] for key in ("date_start", "date_end")}
     for name in ds.data_vars:
         field = output[f"{product}_{name}"]
-        field.attrs["product"] = product
+        field.attrs.update(product=product, long_name=satellite_long_name(name))
+        if field.attrs.get("units") == "1":
+            del field.attrs["units"]
         if name != "scene_midtime" and field.dtype != bool:
             field.attrs["variable"] = name
 
