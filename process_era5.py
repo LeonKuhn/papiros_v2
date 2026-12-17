@@ -53,6 +53,11 @@ def main():
                 preprocess=preprocess,
                 chunks={"station": 64, "time": CHUNK_HOURS if CHUNK_HOURS is not None else -1}) as merged:
 
+            # Use compact unit exponents (e.g. m s-1 instead of m s**-1)
+            for variable in merged.data_vars.values():
+                if "units" in variable.attrs:
+                    variable.attrs["units"] = variable.attrs["units"].replace("**", "")
+
             # store chunks of one station and the selected number of hours, as in EEA
             merged = merged.transpose("station", "time")
             hours = merged.sizes["time"]

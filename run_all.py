@@ -27,7 +27,7 @@ STEPS = (
     "concat_eea",
 
     # ERA5 processing
-    "merge_era5",
+    "process_era5",
 
     # CAMS-GLOB-ANT processing
     "process_cams_glob_ant",
