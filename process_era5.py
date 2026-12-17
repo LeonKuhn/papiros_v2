@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+import numpy as np
 import xarray as xr
 from dask.diagnostics import ProgressBar
 
@@ -10,6 +11,19 @@ from shared import read_config
 
 SCRIPT_DIR = Path(__file__).parent
 CHUNK_HOURS = 8760  # Hours per chunk; use None for the full time series.
+
+
+def relative_humidity(t2m, d2m):
+    """
+    Calculate "relative humidity over liquid water" (rh) using the Magnus formula
+    with air and dew point temperatures in kelvin.
+    """
+    # The common prefactor cancels in the ratio of Magnus saturation vapour pressures.
+    def magnus_exponent(temperature):
+        return 17.67 * (temperature - 273.15) / (temperature - 29.65)
+
+    rh = 100 * np.exp(magnus_exponent(d2m) - magnus_exponent(t2m))
+    return rh.astype("float32", keep_attrs=False).assign_attrs(units="%", long_name="2 metre relative humidity")
 
 
 def main():
@@ -57,6 +71,10 @@ def main():
             for variable in merged.data_vars.values():
                 if "units" in variable.attrs:
                     variable.attrs["units"] = variable.attrs["units"].replace("**", "")
+
+            # Derive humidity when both temperatures are available.
+            if "t2m" in merged and "d2m" in merged:
+                merged["rh2m"] = relative_humidity(merged.t2m, merged.d2m)
 
             # store chunks of one station and the selected number of hours, as in EEA
             merged = merged.transpose("station", "time")
