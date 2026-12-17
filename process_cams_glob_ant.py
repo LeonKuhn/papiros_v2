@@ -17,6 +17,34 @@ from shared import read_station_locations, read_config
 SCRIPT_DIR = Path(__file__).parent
 CHUNK_HOURS = 8760
 
+# `SECTOR_NAMES` is used to supply easily readable metadata in the output
+SECTOR_NAMES = {
+    "sum": "All sectors",
+    "tro": "Road transport",
+    "tnr": "Off-road transport",
+    "shp": "Shipping",
+    "ags": "Agricultural soils",
+    "agl": "Livestock",
+    "awb": "Agricultural waste burning",
+    "ind": "Industry",
+    "ref": "Oil refineries and transformation industry",
+    "ene": "Power generation",
+    "fef": "Fugitive emissions",
+    "res": "Residential",
+    "com": "Commercial",
+    "slv": "Solvents",
+    "swd": "Waste and wastewater",
+}
+
+
+def emission_long_name(species, sectors):
+    """
+    Format the NetCDF long name from the ADS species and its sector codes.
+    """
+    species_name = "Non-methane volatile organic compounds" if species == "non_methane_vocs" else species.replace("_", " ").capitalize()
+    sector_list = ", ".join(SECTOR_NAMES[code].lower() for code in sectors)
+    return f"{species_name} ({sector_list})"
+
 
 def expand_to_hourly_grid(cams_ds, hours):
     """
@@ -108,9 +136,11 @@ def main():
         ds = ds.isel(lat=slice(lat_bounds.min(), lat_bounds.max() + 1), lon=slice(lon_bounds.min(), lon_bounds.max() + 1))
         ds = ds.sel(lat=latitudes, lon=longitudes, method="nearest")
 
-        # Align sector codes across species when combining files.
+        # Stacking removes dataset attributes, so retain the original units explicitly.
         species = Path(ds.encoding["source"]).parent.name
-        return ds.to_array(dim="sector", name=species).to_dataset().sortby("sector")
+        emissions = ds.to_array(dim="sector", name=species)
+        emissions.attrs["units"] = ds["sum"].attrs["units"]
+        return emissions.to_dataset().sortby("sector")
 
     print("Building lazy multifile dataset")
 
@@ -125,7 +155,9 @@ def main():
         for sectors in groups:
             group = "_".join(sectors)
             values = source[species].sel(sector=sectors).sum("sector", min_count=1, keep_attrs=True)
-            grouped[f"{species}_{group}"] = values.assign_attrs(sector_group=group, component_sectors=" ".join(sectors))
+            grouped[f"{species}_{group}"] = values.assign_attrs(
+                long_name=emission_long_name(species, sectors), sector_group=group, component_sectors=" ".join(sectors)
+            )
 
     # Include every hour through 23:00 on the final configured day.
     hours = pd.date_range(date_start, pd.Timestamp(date_end) + pd.Timedelta(days=1), freq="h", inclusive="left")
