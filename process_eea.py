@@ -107,9 +107,11 @@ def process_station(item, *, date_start, date_end, allowed_validity, allowed_ver
     ds["latitude"].attrs.update(standard_name="latitude", units="degrees_north")
     ds["longitude"].attrs.update(standard_name="longitude", units="degrees_east")
 
-    # save as NetCDF4 file on disk
+    # Store measurements as float32 and preserve station coordinates at double precision.
     out_fn = output_dir / f"{station_id}.nc"
-    ds.to_netcdf(out_fn, engine="netcdf4")
+    encoding = {name: {"dtype": "float32"} for name in ds.data_vars}
+    encoding.update({name: {"dtype": "float64"} for name in ("latitude", "longitude")})
+    ds.to_netcdf(out_fn, engine="netcdf4", encoding=encoding)
 
     status_msg = f"Written to {out_fn}"
     return station_id, status_msg

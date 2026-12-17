@@ -60,7 +60,7 @@ def read_station(input_fn, *, units):
 
             # variables that depend on station and time
             elif set(variable.dimensions) == {"station", "time"}:
-                values = np.ma.asarray(variable[:], dtype=float)
+                values = np.ma.asarray(variable[:], dtype=np.float32)
                 values = values[0, :] if variable.dimensions[0] == "station" else values[:, 0]
                 variables.append((name, "pollutant", True, attrs, values.filled(np.nan)))
             else:
@@ -178,7 +178,7 @@ def main():
                     pollutants.add(name)
                     if name not in output_ds.variables:
                         output_ds.createVariable(
-                            name, "f8", ("station", "time"), fill_value=np.nan,
+                            name, "f4", ("station", "time"), fill_value=np.nan,
                             zlib=True, complevel=1,
                             chunksizes=(1, hours if CHUNK_HOURS is None else min(CHUNK_HOURS, hours)),
                         ).setncatts(attrs)
@@ -189,7 +189,7 @@ def main():
                             raise IndexError(f"Time index outside output grid in {input_fn}")
 
                         # if all time indices are valid, proceed to writing the data
-                        row = np.full(hours, np.nan)
+                        row = np.full(hours, np.nan, dtype=np.float32)
                         row[time_indices] = values
                         output_ds[name][i, :] = row
 
