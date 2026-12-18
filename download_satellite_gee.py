@@ -20,7 +20,7 @@ CRS = "EPSG:4326"
 RESOLUTION = 0.01
 NODATA = -999999  # Exactly representable in Earth Engine integer and floating-point bands.
 ONE_DAY = timedelta(days=1)
-FETCH_BATCH_DAYS = {"tropomi": 3 * 31, "modis": 14}  # Maximum days per Earth Engine request
+FETCH_BATCH_DAYS = {"tropomi": 3 * 31, "modis": 12}  # Maximum days per Earth Engine request
 
 
 def get_pending_disk_batches(output_dir, product, bands, months, coords, fetch_batch_days):
@@ -130,17 +130,48 @@ def assemble_disk_batch(collection, bands, region, points, projection, start, st
     Download and combine one or more fetch batches into a dataset for a single disk batch.
     """
 
-    # Earth Engine excludes the end date, so adjacent intervals share a boundary
-    step = timedelta(days=FETCH_BATCH_DAYS[instrument])
     parts = []
+
+    def fetch_interval(start, end):
+        """
+        Function that requests a specific interval (from `first` to `end`) within a fetch_batch.
+
+        Essentially a wrapper around `fetch_batch`, but with error tracing that automatically reduces the batch size for individual
+        requests that lead to a computation timeout.
+        """
+
+        print(f"Fetching {start} through {end - ONE_DAY}")
+
+        # try fetching the full batch with `fetch_batch`
+        try:
+            batch = fetch_batch(collection, bands, region, points, projection, start, end, instrument)
+        except ee.EEException as error:
+
+            # If an error occurs that is not time-out related: raise it
+            if "Computation timed out" not in str(error):
+                raise
+
+            # If a time-out error occurs on a single day request: raise it and inform the user
+            if end - start == ONE_DAY:
+                error.add_note(f"Single-day {instrument} request timed out for {start}.")
+                raise
+
+            # Otherwise, try again with half the fetch size.
+            midpoint = start + timedelta(days=(end - start).days // 2)
+            print(f"Computation timed out. Splitting the request at {midpoint}.")
+            fetch_interval(start, midpoint)
+            fetch_interval(midpoint, end)
+
+            return
+
+        # Resolve scene indices within their original response before combining intervals.
+        parts.append(fetch_batch_to_ds(batch, bands, station_count))
+
+    # Earth Engine excludes the end date, so adjacent intervals share a boundary.
+    step = timedelta(days=FETCH_BATCH_DAYS[instrument])
     while start < stop:
         boundary = min(start + step, stop)
-
-        batch = fetch_batch(collection, bands, region, points, projection, start, boundary, instrument)
-
-        # retain individual scenes and their metadata across request boundaries
-        ds = fetch_batch_to_ds(batch, bands, station_count)
-        parts.append(ds)
+        fetch_interval(start, boundary)
         start = boundary
 
     if len(parts) == 1:
@@ -193,7 +224,7 @@ def main():
     Save one NetCDF per month and variable in the corresponding product directory.
 
     The script uses batch logic to download and store disks.
-    `fetch_batches` are the batches in which data is requested from GEE (e.g. 14 days for MODIS data).
+    `fetch_batches` are the intervals requested from GEE. Timeouts split an interval down to a single day.
     `disk_batches` are the batches, in which data is collected before it is saved in monthly chunks.
 
     A disk batch spans at least one month (if FETCH_BATCH_DAYS <= 1 month) and possibly multiple months (if FETCH_BATCH_DAYS > 1 month)
@@ -276,7 +307,7 @@ def main():
     for start, instrument, product, collection, projection, missing, disk_batch in pending_disk_batches:
         end = disk_batch[-1][1]
         period = f"{start:%Y-%m}" if len(disk_batch) == 1 else f"{start:%Y-%m} to {end:%Y-%m}"
-        print(f"Fetching all data for disk batch '{product}' for {period}: {missing}")
+        print(f"Fetching '{product}' for {period}: {missing}")
 
         # time the entire disk batch
         started = monotonic()
