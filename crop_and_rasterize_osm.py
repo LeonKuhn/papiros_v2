@@ -65,6 +65,42 @@ def crop_station(source, tile, bbox, warnings):
         run_gdal(command, "crop", warnings)
         partial.replace(tile)
 
+
+def raster_bounds(grid_lon_coords, grid_lat_coords):
+    """
+    Return the outer pixel edges for rasterization and the EEA coverage check.
+
+    The grid coordinates mark pixel centers, while gdal_rasterize -te expects
+    pixel edges. Using the centers directly would shrink the raster by half a
+    pixel on each side.
+    """
+    half_lon = (grid_lon_coords[-1] - grid_lon_coords[0]) / (2 * (len(grid_lon_coords) - 1))
+    half_lat = (grid_lat_coords[-1] - grid_lat_coords[0]) / (2 * (len(grid_lat_coords) - 1))
+    return grid_lon_coords[0] - half_lon, grid_lat_coords[0] - half_lat, grid_lon_coords[-1] + half_lon, grid_lat_coords[-1] + half_lat
+
+
+def check_eea_coverage(source, windows):
+    """
+    Yield station, layer and coverage status for rasterization windows outside or partly inside the geopackage's bounds.
+    """
+
+    # Read each layer's recorded bounds of the geopackage.
+    with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as database:
+        layers = database.execute(
+            "SELECT table_name, min_x, min_y, max_x, max_y FROM gpkg_contents "
+            "WHERE table_name IN ('lines', 'multipolygons')"
+        ).fetchall()
+
+    # Check for not-covered and partially covered raterization windows for each geopackage layer
+    for layer, west, south, east, north in layers:
+        for station, _, grid in windows:
+            left, bottom, right, top = raster_bounds(*grid)
+            if right <= west or left >= east or top <= south or bottom >= north:
+                yield station, layer, "missing"
+            elif left < west or right > east or bottom < south or top > north:
+                yield station, layer, "partial"
+
+
 def rasterize_station(tile, output_fn, grid_lon_coords, grid_lat_coords, warnings):
     """
     Rasterize buildings and highway classes from one station's tile.
@@ -83,10 +119,7 @@ def rasterize_station(tile, output_fn, grid_lon_coords, grid_lat_coords, warning
         value = highway_class.replace("'", "''")
         masks.append((f"highway_{quote(highway_class, safe='')}", "lines", f"highway = '{value}'"))
 
-    # infer half-pixel spacing from the centers on each axis
-    half_lon = (grid_lon_coords[-1] - grid_lon_coords[0]) / (2 * (len(grid_lon_coords) - 1))
-    half_lat = (grid_lat_coords[-1] - grid_lat_coords[0]) / (2 * (len(grid_lat_coords) - 1))
-    bounds = (grid_lon_coords[0] - half_lon, grid_lat_coords[0] - half_lat, grid_lon_coords[-1] + half_lon, grid_lat_coords[-1] + half_lat)
+    bounds = raster_bounds(grid_lon_coords, grid_lat_coords)
 
     # rasterize each mask and arrange the rows south to north
     # save the output to a temporary file and publish it upon completion
@@ -157,7 +190,7 @@ def main():
     # parse arguments and load config
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", "-c", type=Path, default=SCRIPT_DIR / "config.toml", help="Path to the TOML configuration file")
-    parser.add_argument("--workers", "-w", type=int, default=1, help="Number of station windows to process concurrently (default: 1)")
+    parser.add_argument("--workers", "-w", type=int, default=1, help="Number of concurrent workers (default: 1)")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be at least 1")
@@ -171,8 +204,9 @@ def main():
     raster_dir = osm_dir / "rasterized"
 
     # Collect crop and rasterization warnings in one report.
-    report_path = raster_dir / "gdal_warnings.csv"
-    report_path.parent.mkdir(parents=True, exist_ok=True)
+    rasterization_report_path = raster_dir / "gdal_warnings.csv"
+    rasterization_report_path.parent.mkdir(parents=True, exist_ok=True)
+    coverage_report_path = raster_dir / "coverage.csv"
     warning_count = 0
 
     # use station coordinates from the merged EEA dataset
@@ -200,6 +234,7 @@ def main():
 
     # create list of jobs to distribute across processes
     jobs = []
+    coverage_rows = []  # keep track of stations' coverage
     for year in years:
         year_jan_1 = date(year, 1, 1)
         input_fn = osm_dir / f"europe-{year_jan_1:%y%m%d}.gpkg"
@@ -207,6 +242,9 @@ def main():
         if not input_fn.is_file():
             print(f"Warning: Missing GeoPackage {input_fn}. Skipping {year}.")
             continue
+
+        # Keep track of the stations' coverage
+        coverage_rows.extend((year, *row) for row in check_eea_coverage(input_fn, windows))
 
         # Recompute both outputs for every station with an available annual source.
         crop_dir_year = crop_dir / str(year)
@@ -221,6 +259,13 @@ def main():
         print("No station files to process.")
         return
 
+    # Write a report on missing coverage
+    if coverage_rows:
+        with coverage_report_path.open("w", encoding="utf-8", newline="") as report:
+            writer = csv.writer(report)
+            writer.writerow(["year", "station", "layer", "coverage"])
+            writer.writerows(coverage_rows)
+
     # set up multiprocessing
     started = monotonic()
 
@@ -231,7 +276,7 @@ def main():
         worker_pool = nullcontext()
 
     # write warnings and report progress as station jobs finish
-    with worker_pool as pool, report_path.open("w", encoding="utf-8", newline="") as report:
+    with worker_pool as pool, rasterization_report_path.open("w", encoding="utf-8", newline="") as report:
         writer = csv.writer(report)
         writer.writerow(["year", "station", "stage", "warning", "count"])
 
@@ -252,9 +297,11 @@ def main():
                 raise error
             print(f"ETA {estimate_eta(started, completed, len(jobs))} | [{completed}/{len(jobs)}] {output.parent.name} {output.stem}")
 
-    # report the CSV path if GDAL emitted warnings
+    # Announce reports with findings from this run.
+    if coverage_rows:
+        print(f"EEA coverage report written to {coverage_report_path} ({len(coverage_rows)} issues).")
     if warning_count > 0:
-        print(f"GDAL warning report written to {report_path} ({warning_count} warnings).")
+        print(f"GDAL warning report written to {rasterization_report_path} ({warning_count} warnings).")
 
 if __name__ == "__main__":
     main()
