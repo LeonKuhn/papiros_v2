@@ -104,7 +104,7 @@ def check_eea_coverage(source, windows):
 def rasterize_station(tile, output_fn, grid_lon_coords, grid_lat_coords, warnings):
     """
     Rasterize buildings and highway classes from one station's tile.
-    The results are stored as NetCDF-4 files.
+    Save the masks as NetCDF-4 and report empty rasters.
     """
 
     # read all highway classes present in the tile
@@ -160,6 +160,12 @@ def rasterize_station(tile, output_fn, grid_lon_coords, grid_lat_coords, warning
         dataset.to_netcdf(partial, engine="netcdf4", encoding=encoding)
         partial.replace(output_fn)
 
+    # Determine whether buildings or roads are empty
+    buildings_empty = not dataset["buildings"].values.any()
+    roads_empty = not any(dataset[name].values.any() for name in masks_data if name.startswith("highway_"))
+    return buildings_empty, roads_empty
+
+
 def process_station(job):
     """
     Worker function that treats a single station; to be distributed across workers.
@@ -171,11 +177,24 @@ def process_station(job):
 
     try:
         crop_station(source, tile, bbox, warnings)
-        rasterize_station(tile, output, *grid, warnings)
+        empty_masks = rasterize_station(tile, output, *grid, warnings)
     except (subprocess.CalledProcessError, RuntimeError) as error:
-        return tile, warnings, error
+        return tile, warnings, None, error
 
-    return tile, warnings, None
+    return tile, warnings, empty_masks, None
+
+
+def write_report(path, header, rows):
+    """
+    Write one of the warning reports for a given geopackage.
+    """
+
+    # Sort rows so worker completion order does not affect the CSV.
+    with path.open("w", encoding="utf-8", newline="") as report:
+        writer = csv.writer(report)
+        writer.writerow(header)
+        writer.writerows(sorted(rows))
+
 
 def main():
     """
@@ -203,12 +222,6 @@ def main():
     crop_dir = osm_dir / "cropped"
     raster_dir = osm_dir / "rasterized"
 
-    # Collect crop and rasterization warnings in one report.
-    rasterization_report_path = raster_dir / "gdal_warnings.csv"
-    rasterization_report_path.parent.mkdir(parents=True, exist_ok=True)
-    coverage_report_path = raster_dir / "coverage.csv"
-    warning_count = 0
-
     # use station coordinates from the merged EEA dataset
     stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
 
@@ -232,9 +245,13 @@ def main():
         grid = grid_lon[0, :], grid_lat[:, 0]
         windows.append((station, bbox, grid))
 
-    # create list of jobs to distribute across processes
+    # Collect warnings correspondings to each geopackage
+    coverage_rows = {}
+    warning_rows = {}
+    empty_rows = {}
+
+    # Schedule station jobs for each available GeoPackage.
     jobs = []
-    coverage_rows = []  # keep track of stations' coverage
     for year in years:
         year_jan_1 = date(year, 1, 1)
         input_fn = osm_dir / f"europe-{year_jan_1:%y%m%d}.gpkg"
@@ -243,12 +260,17 @@ def main():
             print(f"Warning: Missing GeoPackage {input_fn}. Skipping {year}.")
             continue
 
-        # Keep track of the stations' coverage
-        coverage_rows.extend((year, *row) for row in check_eea_coverage(input_fn, windows))
+        # coverage warnings can be obtained here already
+        coverage_rows[year] = [(year, *row) for row in check_eea_coverage(input_fn, windows)]
+        # GDAL warnings and empty masks are identified during rasterization.
+        warning_rows[year] = []
+        empty_rows[year] = []
 
-        # Recompute both outputs for every station with an available annual source.
         crop_dir_year = crop_dir / str(year)
         raster_dir_year = raster_dir / str(year)
+        raster_dir_year.mkdir(parents=True, exist_ok=True)
+
+        # Schedule every station regardless of coverage.
         for station, bbox, grid in windows:
             tile = crop_dir_year / f"{station}.gpkg"
             output = raster_dir_year / f"{station}.nc"
@@ -259,13 +281,6 @@ def main():
         print("No station files to process.")
         return
 
-    # Write a report on missing coverage
-    if coverage_rows:
-        with coverage_report_path.open("w", encoding="utf-8", newline="") as report:
-            writer = csv.writer(report)
-            writer.writerow(["year", "station", "layer", "coverage"])
-            writer.writerows(coverage_rows)
-
     # set up multiprocessing
     started = monotonic()
 
@@ -275,33 +290,44 @@ def main():
     else:
         worker_pool = nullcontext()
 
-    # write warnings and report progress as station jobs finish
-    with worker_pool as pool, rasterization_report_path.open("w", encoding="utf-8", newline="") as report:
-        writer = csv.writer(report)
-        writer.writerow(["year", "station", "stage", "warning", "count"])
-
-        # run all jobs
+    # Collect worker results in the main process as stations finish.
+    with worker_pool as pool:
         if use_mp:
             results = pool.imap_unordered(process_station, jobs)
         else:
             results = map(process_station, jobs)
 
-        for completed, (output, warnings, error) in enumerate(results, start=1):
-            writer.writerows(
-                (output.parent.name, output.stem, stage, warning, count)
-                for (stage, warning), count in warnings.items()
-            )
-            report.flush()
-            warning_count += sum(warnings.values())
+        for completed, (output, warnings, empty_masks, error) in enumerate(results, start=1):
             if error is not None:
                 raise error
+
+            # Repeated GDAL messages should share a row but count as separate warnings.
+            year = int(output.parent.name)
+            warning_rows[year].extend((year, output.stem, stage, message, count) for (stage, message), count in warnings.items())
+
+            # Track stations with an empty building mask or no rasterized roads.
+            if any(empty_masks):
+                empty_rows[year].append((year, output.stem, *empty_masks))
             print(f"ETA {estimate_eta(started, completed, len(jobs))} | [{completed}/{len(jobs)}] {output.parent.name} {output.stem}")
 
-    # Announce reports with findings from this run.
-    if coverage_rows:
-        print(f"EEA coverage report written to {coverage_report_path} ({len(coverage_rows)} issues).")
-    if warning_count > 0:
-        print(f"GDAL warning report written to {rasterization_report_path} ({warning_count} warnings).")
+    # If not empty, write each report, specific to the processing of one geopackage file, after processing completes.
+    for year in coverage_rows:
+        if coverage_rows[year]:
+            path = osm_dir / f"coverage_{year}.csv"
+            write_report(path, ["year", "station", "layer", "coverage"], coverage_rows[year])
+            print(f"EEA coverage report written to {path} ({len(coverage_rows[year])} issues).")
+
+        if warning_rows[year]:
+            path = osm_dir / f"gdal_warnings_{year}.csv"
+            write_report(path, ["year", "station", "stage", "warning", "count"], warning_rows[year])
+            count = sum(row[-1] for row in warning_rows[year])
+            print(f"GDAL warning report written to {path} ({count} warnings).")
+
+        if empty_rows[year]:
+            path = osm_dir / f"empty_rasterizations_{year}.csv"
+            write_report(path, ["year", "station", "buildings_empty", "roads_empty"], empty_rows[year])
+            print(f"Empty rasterization report written to {path} ({len(empty_rows[year])} stations).")
+
 
 if __name__ == "__main__":
     main()
