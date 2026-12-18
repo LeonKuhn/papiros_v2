@@ -107,10 +107,9 @@ def main():
     land_use_groups = cfg["osmlu"]["land_use_groups"]
     corso_variables = cfg["corso"]["variables"]
 
-    # determine time range
-    year_start = cfg["date_start"].year
-    year_end = cfg["date_end"].year
-    years = range(year_start, year_end + 1)
+    # Use the same snapshot years as crop_and_rasterize_osm.py.
+    year = cfg["osm"].get("use_single_year")
+    years = [year] if year is not None else range(cfg["date_start"].year, cfg["date_end"].year + 1)
 
     # create list of jobs to distribute across processes
     jobs = []

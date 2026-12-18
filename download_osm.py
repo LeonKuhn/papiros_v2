@@ -69,17 +69,17 @@ def main():
 
     cfg = read_config(args.config)
 
-    # define the requested date range, including both boundary days.
-    year_start = cfg["date_start"].year
-    year_end = cfg["date_end"].year
+    # Use the selected OSM year or all years in the configured range.
+    year = cfg.get("osm", {}).get("use_single_year")
+    years = [year] if year is not None else range(cfg["date_start"].year, cfg["date_end"].year + 1)
 
     # determine the shared data directory
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
     output_dir = data_dir / "osm"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Select January 1 snapshots whose dates fall inside the inclusive range.
-    for year in range(year_start, year_end + 1):
+    # Download the January 1 snapshot for each selected year.
+    for year in years:
         download_snapshot(date(year, 1, 1), output_dir)
 
 

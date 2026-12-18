@@ -121,12 +121,12 @@ def main():
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
     osm_dir = data_dir / "osm"
 
-    # determine start and end year
-    year_start = cfg["date_start"].year
-    year_end = cfg["date_end"].year
+    # Use the same snapshot years as download_osm.py.
+    year = cfg.get("osm", {}).get("use_single_year")
+    years = [year] if year is not None else range(cfg["date_start"].year, cfg["date_end"].year + 1)
 
-    # Iterate over all years and process the yearly OSM file at 1 January.
-    for year in range(year_start, year_end + 1):
+    # Convert the January 1 snapshot for each selected year.
+    for year in years:
 
         # year truncated to 1 January
         year_jan_1 = date(year, 1, 1)

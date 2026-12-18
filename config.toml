@@ -24,6 +24,10 @@ extent = 0.0256
 # Optional shared data directory; default is data beside the scripts.
 # data_dir = "/path/to/data"
 
+[osm]
+# Comment out this setting to process OSM data based on `date_start` and `date_end` defined above
+use_single_year = 2025
+
 # Group OSM highway classes into reasonable groups.
 # (A list of available tags is stored in data/osm/road_types after running the OSM processing pipeline)
 [osm.street_groups]

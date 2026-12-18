@@ -225,10 +225,9 @@ def main():
     # use station coordinates from the merged EEA dataset
     stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
 
-    # determine time range to be processed
-    year_start = cfg["date_start"].year
-    year_end = cfg["date_end"].year
-    years = range(year_start, year_end + 1)
+    # Use the same snapshot years as download_osm.py and pbf_to_gpkg.py.
+    year = cfg.get("osm", {}).get("use_single_year")
+    years = [year] if year is not None else range(cfg["date_start"].year, cfg["date_end"].year + 1)
 
     # prepare crop bounds and DEM-aligned pixel centers for each station
     extent = cfg["raster"]["extent"]
