@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import cdsapi
+import numpy as np
 import pandas as pd
 import xarray as xr
 from dask.diagnostics import ProgressBar
@@ -34,8 +35,7 @@ def main():
     """
     Download hourly ERA5 variables at the indexed EEA station locations.
 
-    Saves one NetCDF file per var, separated by dataset from which the var is obtained.
-    Variables are ds_sel at the locations of the EEA monitoring stations within `data/eea/eea.nc`.
+    Use the station locations and order from data/eea/eea.nc.
     """
 
     # parse arguments and load config
@@ -45,6 +45,65 @@ def main():
 
     cfg = read_config(args.config)
 
+    # use the station locations and order from the merged EEA dataset
+    data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
+    station_locations = read_station_locations(data_dir / "eea" / "eea.nc")
+
+    # call the download function
+    download_era5(cfg, data_dir, station_locations=station_locations)
+
+
+def select_at_stations(ds, station_locations):
+    """
+    Select the nearest grid point for each station in the given order.
+    (Used for downloading ERA5 data at monitoring stations)
+    """
+
+    _, latitudes, longitudes = station_locations
+    return ds.sel(latitude=latitudes, longitude=longitudes, method="nearest")
+
+
+def select_bbox(ds, bbox):
+    """
+    Select all grid cells needed for nearest-neighbour sampling inside the bbox.
+    (Used for downloading ERA5 data for inference)
+    """
+
+    # the nearest cell may have its centre outside the bbox
+    west, south, east, north = bbox
+    lat = ds.indexes["latitude"].get_indexer([south, north], method="nearest")
+    lon = ds.indexes["longitude"].get_indexer([west, east], method="nearest")
+
+    # include both ends, also when latitude runs from north to south
+    selected = ds.isel(latitude=slice(lat.min(), lat.max() + 1), longitude=slice(lon.min(), lon.max() + 1))
+    return selected.assign_attrs(requested_bbox=bbox)
+
+
+def matches_request(ds, date_range, station_locations, bbox):
+    """
+    Helper function that checks whether an existing file already covers the requested locations and hours.
+    """
+
+    # station files may cover a longer period, but the station order must match
+    if station_locations is not None:
+        stations, _, _ = station_locations
+        return ds.indexes["station"].equals(pd.Index(stations)) and date_range.isin(ds.indexes["time"]).all()
+
+    # for inference, reuse files only for the same bbox and dates
+    return np.array_equal(ds.attrs.get("requested_bbox"), bbox) and ds.indexes["time"].equals(date_range)
+
+
+def download_era5(cfg, data_dir, *, station_locations=None, bbox=None):
+    """
+    Download one NetCDF file per variable, grouped by dataset.
+    Pass either station_locations from read_station_locations() or a bbox (west, south, east, north).
+    `station_locations` and `bbox` are mutually exclusive – If one is set, the other must be None.
+    """
+
+    # `station_locations` and `bbox` are mutually exclusive, but one must be set
+    if (station_locations is None) == (bbox is None):
+        raise ValueError("Provide either station_locations or bbox, but not both.")
+
     # read the CDS API key from CDSAPI_RC or the default ~/.cdsapirc
     cdsapirc_path = Path(os.environ.get("CDSAPI_RC", "~/.cdsapirc")).expanduser()
     if not cdsapirc_path.is_file():
@@ -53,7 +112,7 @@ def main():
             "Create ~/.cdsapirc with your CDS API credentials, or set CDSAPI_RC to an existing credentials file.\n"
             "See https://cds.climate.copernicus.eu/how-to-api"
         )
-    api_key =  cdsapi.api.read_config(cdsapirc_path)["key"]
+    api_key = cdsapi.api.read_config(cdsapirc_path)["key"]
 
     # define the requested hourly time range, including both boundary days
     date_start = cfg["date_start"]
@@ -62,11 +121,11 @@ def main():
     # convert to an hourly date_range, including every hour of the last day
     date_range = pd.date_range(date_start, pd.Timestamp(date_end) + pd.Timedelta(days=1), freq="h", inclusive="left")
 
-    # determine the shared data directory
-    data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
-
-    # use station coordinates from the merged EEA dataset
-    stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
+    # for inference, keep only the requested months and UTC hours
+    if bbox is not None:
+        date_range = date_range[date_range.month.isin(cfg["months"]) & date_range.hour.isin(cfg["hours"])]
+        if date_range.empty:
+            raise ValueError("The selected months do not overlap the requested date range")
 
     # iterate over the datasets
     for dataset_name, store_urls in (
@@ -90,14 +149,9 @@ def main():
 
             # check if downloaded file already exists and is valid
             if output_fn.exists():
-                # if it exists, try to open the file and ensure it also covers the requested time range and all stations in the index
                 try:
-                    with xr.open_dataset(output_fn) as downloaded_ds:
-                        is_complete = (
-                                var in downloaded_ds.data_vars and
-                                date_range.isin(downloaded_ds.indexes["time"]).all() and
-                                downloaded_ds.indexes["station"].equals(pd.Index(stations))
-                        )
+                    with xr.open_dataset(output_fn) as ds:
+                        is_complete = var in ds.data_vars and matches_request(ds, date_range, station_locations, bbox)
 
                 except (OSError, ValueError, KeyError):
                     is_complete = False
@@ -127,11 +181,16 @@ def main():
                 variables = [var for var in requested_vars if var in ds.data_vars and var not in found]
 
                 for var in variables:
-                    # select the requested dates and nearest grid point for each station
-                    ds_sel = ds[[var]].sel(time=slice(date_range[0], date_range[-1]))
-                    ds_sel = ds_sel.sel(latitude=latitudes, longitude=longitudes, method="nearest")
-                    if not date_range.isin(ds_sel.indexes["time"]).all():
+                    # check coverage before selecting individual hours
+                    if not date_range.isin(ds.indexes["time"]).all():
                         raise ValueError(f"{var}: archive does not cover the requested hourly time range")
+
+                    # station downloads cover whole days, inference hours may have gaps
+                    if station_locations is not None:
+                        ds_sel = ds[[var]].sel(time=slice(date_range[0], date_range[-1]))
+                        ds_sel = select_at_stations(ds_sel, station_locations)
+                    else:
+                        ds_sel = select_bbox(ds[[var]], bbox).sel(time=date_range)
 
                     # write to a temporary file and rename only after completion
                     output_fn = output_dir / f"{var}.nc"

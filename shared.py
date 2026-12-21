@@ -2,6 +2,7 @@
 
 import tomllib
 from datetime import timedelta
+from pathlib import Path
 from time import monotonic
 
 import numpy as np
@@ -58,6 +59,53 @@ def read_config(fn):
         "spatial_polygon longitude must be within [-180, 180] and latitude within [-90, 90]"
 
     assert polygon[-1] == polygon[0], "spatial_polygon must be closed"
+
+    return cfg
+
+
+def read_inference_config(fn):
+    """
+    Read a PAPIROS inference config file and run several assertions to ensure its validity.
+    PAPIROS uses the TOML language for its configuration files.
+    """
+
+    with open(fn, mode="rb") as source:
+        cfg = tomllib.load(source)
+
+    # run assertions to ensure a valid configuration
+    # date boundaries (a single day is also valid)
+    assert cfg["date_start"] <= cfg["date_end"], "date_start must be on or before date_end"
+
+    # months and UTC hours; both accept either a list, or a single number
+    for name, first, last in (("months", 1, 12), ("hours", 0, 23)):
+
+        # read values from config, or use default values `first` and `last`
+        values = cfg.get(name, list(range(first, last + 1)))
+
+        # if the config used a single number turn it into a single-entry list
+        if isinstance(values, int):
+            values = [values]
+
+        assert isinstance(values, list) and values and all(type(v) is int and first <= v <= last for v in values), \
+            f"{name} must contain integers between {first} and {last}"
+
+        cfg[name] = values
+
+    # spatial bounding box
+    bbox = cfg["bbox"]
+    assert isinstance(bbox, (list, tuple)) and len(bbox) == 4, "bbox must contain [west, south, east, north]"
+
+    west, south, east, north = bbox
+    assert -180 <= west < east <= 180, "bbox longitude must increase from west to east within [-180, 180]"
+    assert -90 <= south < north <= 90, "bbox latitude must increase from south to north within [-90, 90]"
+
+    # domain name
+    domain = cfg["domain"]
+    assert domain not in ("", "..") and Path(domain).name == domain, "domain must be a single folder name"
+
+    # resolve the feature config relative to the inference config
+    with open(Path(fn).parent / cfg["feature_config"], mode="rb") as source:
+        cfg["era5"] = tomllib.load(source)["era5"]
 
     return cfg
 
