@@ -12,6 +12,7 @@ from shared import read_config
 SCRIPT_DIR = Path(__file__).parent
 CHUNK_HOURS = 8760  # Hours per chunk; use None for the full time series.
 
+# TODO inference pipeline currently produces two output files, but training data pipeline only one!
 
 def relative_humidity(t2m, d2m):
     """
@@ -45,22 +46,31 @@ def main():
     if not files:
         raise SystemExit(f"No downloaded NetCDF files found in {era5_dir}")
 
+    process_era5(files, era5_dir / "era5.nc")
+
+
+def process_era5(files, output_fn):
+    """
+    Merge ERA5 variables stored within `files` into a combined dataset.
+    """
+
+    def preprocess(ds):
+        """
+        We must drop current latitude/longitude coordinates, as they represent the coordinates of selection, not the exact station coordinates.
+        They may therefore also differ between ERA5 and ERA5-Land
+        """
+        if "station" in ds.dims:
+            return ds.drop_vars([name for name in ("latitude", "longitude") if name in ds.coords])
+        return ds
+
     # write to a temporary file and rename only after completion
-    output_fn = era5_dir / "era5.nc"
     temporary_fn = output_fn.with_suffix(".nc.part")
 
     try:
-        def preprocess(ds):
-            """
-            We must drop current latitude/longitude coordinates, as they represent the coordinates of selection, not the exact station coordinates.
-            They may therefore also differ between ERA5 and ERA5-Land
-            """
-            return ds.drop_vars([name for name in ("latitude", "longitude") if name in ds.coords])
-
-        # open files, require matching station and time indcies
+        # merge variables, requiring matchint coordinates
         with xr.open_mfdataset(
                 files,
-                combine="by_coords",
+                combine="nested", concat_dim=None,
                 join="exact",
                 compat="no_conflicts",
                 combine_attrs="drop_conflicts",
@@ -76,10 +86,16 @@ def main():
             if "t2m" in merged and "d2m" in merged:
                 merged["rh2m"] = relative_humidity(merged.t2m, merged.d2m)
 
-            # store chunks of one station and the selected number of hours, as in EEA
-            merged = merged.transpose("station", "time")
+            # store one station (training data) or the entire inference grid per time chunk
             hours = merged.sizes["time"]
-            encoding = {name: {"chunksizes": (1, hours if CHUNK_HOURS is None else min(CHUNK_HOURS, hours)), "zlib": True, "complevel": 1} for name in merged.data_vars}
+            chunk_hours = hours if CHUNK_HOURS is None else min(CHUNK_HOURS, hours)
+            if "station" in merged.dims:
+                merged = merged.transpose("station", "time")
+                chunks = (1, chunk_hours)
+            else:
+                merged = merged.transpose("time", "latitude", "longitude")
+                chunks = (chunk_hours, merged.sizes["latitude"], merged.sizes["longitude"])
+            encoding = {name: {"chunksizes": chunks, "zlib": True, "complevel": 1} for name in merged.data_vars}
 
             # write as merged file
             print(f"Merging {len(files)} files into {output_fn}")
