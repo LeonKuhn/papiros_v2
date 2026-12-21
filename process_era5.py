@@ -12,7 +12,6 @@ from shared import read_config
 SCRIPT_DIR = Path(__file__).parent
 CHUNK_HOURS = 8760  # Hours per chunk; use None for the full time series.
 
-# TODO inference pipeline currently produces two output files, but training data pipeline only one!
 
 def relative_humidity(t2m, d2m):
     """
@@ -52,6 +51,9 @@ def main():
 def process_era5(files, output_fn):
     """
     Merge ERA5 variables stored within `files` into a combined dataset.
+
+    During training data generation, a single combined file `era5.nc` with all variables is produced.
+    During inference data generation, the variables are split into `era5_single_level.nc` and `era5_land.nc` due to the different horizontal grids.
     """
 
     def preprocess(ds):

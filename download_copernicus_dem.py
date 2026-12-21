@@ -133,6 +133,27 @@ def download_dem(bbox, *, oauth):
 
     return ds
 
+def download_dem_on_grid(target_lon, target_lat, output_fn, *, oauth):
+    """
+    Download elevation data and interpolate it to the street-scale grid.
+    """
+
+    # include one extra DEM pixel on each side for interpolation at the edges
+    bbox = (
+        target_lon[0] - DEM_RESOLUTION,
+        target_lat[0] - DEM_RESOLUTION,
+        target_lon[-1] + DEM_RESOLUTION,
+        target_lat[-1] + DEM_RESOLUTION,
+    )
+    ds = download_dem(bbox, oauth=oauth)
+    dem = ds.interp(longitude=target_lon, latitude=target_lat, method="linear")
+
+    with TemporaryDirectory(dir=output_fn.parent) as temp_dir:
+        temporary = Path(temp_dir) / output_fn.name
+        dem.to_netcdf(temporary)
+        temporary.replace(output_fn)
+
+
 def main():
     """
     Downloads Copernicus DEM data from the Copernicus Data Space Ecosystem (CDSE).
@@ -187,25 +208,7 @@ def main():
         station_lon, station_lat = subselect_raster_at_center(raster, lon, lat, raster_extent)
         target_lon, target_lat = station_lon[0, :], station_lat[:, 0]
 
-        # add one extra pixel on each side of the bbox to ensure interpolation also works at the bbox's edges.
-        station_bbox = (
-            target_lon[0] - DEM_RESOLUTION,
-            target_lat[0] - DEM_RESOLUTION,
-            target_lon[-1] + DEM_RESOLUTION,
-            target_lat[-1] + DEM_RESOLUTION,
-        )
-
-        # download data
-        ds = download_dem(station_bbox, oauth=oauth)
-
-        # interpolate to the station grid
-        station_dem = ds.interp(longitude=target_lon, latitude=target_lat, method="linear")
-
-        # publish only after the station file has been written completely
-        with TemporaryDirectory(dir=out_dir) as temp_dir:
-            temporary = Path(temp_dir) / output_fn.name
-            station_dem.to_netcdf(temporary)
-            temporary.replace(output_fn)
+        download_dem_on_grid(target_lon, target_lat, output_fn, oauth=oauth)
 
 
 if __name__ == "__main__":

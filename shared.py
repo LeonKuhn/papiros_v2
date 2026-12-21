@@ -104,17 +104,26 @@ def read_inference_config(fn):
     domain = cfg["domain"]
     assert domain not in ("", "..") and Path(domain).name == domain, "domain must be a single folder name"
 
-    # resolve the feature config relative to the inference config
+    # resolve the training config relative to the inference config
     with open(Path(fn).parent / cfg["training_data_config"], mode="rb") as source:
         training_data_cfg = tomllib.load(source)
 
-    # Use the same options for each dataset as during training data generation
+    # reuse local OSM, OSMlanduse, CORSO and CAMS files from training data generation
+    cfg["training_data_dir"] = Path(training_data_cfg.get("data_dir") or Path(__file__).parent / "data")
+
+    # use the same options for each dataset as during training data generation
+    cfg["raster"] = training_data_cfg["raster"]
+    cfg["osmlu"] = training_data_cfg["osmlu"]
+    cfg["corso"] = training_data_cfg["corso"]
+
+    # use the same street groups but choose the OSM year in the inference config
+    osm = cfg.setdefault("osm", {})
+    osm["street_groups"] = training_data_cfg["osm"]["street_groups"]
+    if "use_single_year" in osm:
+        assert type(osm["use_single_year"]) is int and 1000 <= osm["use_single_year"] <= 9999, "Expected a four-digit year for 'use_single_year'"
+
     cfg["era5"] = training_data_cfg["era5"]
-
-    # Since CAMS-GLOB-ANT data from training data generation are already globally downloaded, we reuse them
     cfg["cams_glob_ant"] = training_data_cfg["cams_glob_ant"]
-    cfg["cams_data_dir"] = Path(training_data_cfg.get("data_dir") or Path(__file__).parent / "data")
-
     cfg["satellite_gee"] = training_data_cfg["satellite_gee"]
     cfg["satellite_filters"] = training_data_cfg["satellite_filters"]
 

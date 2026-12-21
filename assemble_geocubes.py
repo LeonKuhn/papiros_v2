@@ -147,7 +147,7 @@ def main():
 
         # report each completed cube from the main process
         for completed, out_fn in enumerate(results, start=1):
-            print(f"ETA {estimate_eta(started, completed, len(jobs))} | [{completed}/{len(jobs)}] {out_fn}", flush=True)
+            print(f"ETA {estimate_eta(started, completed, len(jobs))} | [{completed}/{len(jobs)}] {out_fn}")
 
 if __name__ == "__main__":
     main()

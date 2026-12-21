@@ -44,13 +44,43 @@ def rasterize_emissions(points, grid_lon, grid_lat, variables):
     }
     return xr.Dataset(data_vars, coords=coords, attrs=points.attrs)
 
+def read_corso(input_fn, variables, polygon):
+    """
+    Read the point sources inside the given polygon.
+    """
+
+    # read annual emissions
+    columns = ["plant_name", "longitude", "latitude", *variables]
+    catalogue = pd.read_csv(input_fn, sep=";", usecols=columns)
+
+    # drop rows whose requested emissions are all zero.
+    catalogue = catalogue.loc[~catalogue[variables].eq(0).all(axis=1)]
+
+    # keep sources inside the spatial polygon at their original coordinates.
+    shapely.prepare(polygon)
+    inside = shapely.intersects_xy(polygon, catalogue["longitude"], catalogue["latitude"])
+    rows = catalogue.loc[inside]
+
+    # build xarray dataset
+    ds = xr.Dataset.from_dataframe(rows).set_coords(("longitude", "latitude"))
+
+    # record metadata for the original catalogue variables
+    for variable in variables:
+        ds[variable].attrs["units"] = "kt/year"
+    ds["longitude"].attrs["units"] = "degrees_east"
+    ds["latitude"].attrs["units"] = "degrees_north"
+    ds.attrs.update(year=2021, source=input_fn.name)
+
+    return ds
+
+
 def main():
     """
     Crop the CORSO 2021 point-source emissions catalogue to the project polygon.
     Save the point catalogue and a rasterized NetCDF for each EEA station.
 
     Expects input data as a .csv file, obtained from
-    https://zenodo.org/records/17206511?utm_source=chatgpt.com
+    https://zenodo.org/records/24501216
     """
 
     # parse arguments and load config
@@ -73,31 +103,10 @@ def main():
     # which variables to extract
     variables = cfg["corso"]["variables"]
 
-    # read annual emissions
-    columns = ["plant_name", "longitude", "latitude", *variables]
-    catalogue = pd.read_csv(input_fn, sep=";", usecols=columns)
-
-    # drop rows whose requested emissions are all zero.
-    catalogue = catalogue.loc[~catalogue[variables].eq(0).all(axis=1)]
-
-    # keep sources inside the spatial polygon at their original coordinates.
-    polygon = Polygon(cfg["spatial_polygon"])
-    shapely.prepare(polygon)
-    inside = shapely.intersects_xy(polygon, catalogue["longitude"], catalogue["latitude"])
-    rows = catalogue.loc[inside]
-
-    # build xarray dataset
-    ds = xr.Dataset.from_dataframe(rows).set_coords(("longitude", "latitude"))
-
-    # record metadata for the original catalogue variables
-    for variable in variables:
-        ds[variable].attrs["units"] = "kt/year"
-    ds["longitude"].attrs["units"] = "degrees_east"
-    ds["latitude"].attrs["units"] = "degrees_north"
-    ds.attrs.update(year=2021, source=input_fn.name)
+    ds = read_corso(input_fn, variables, Polygon(cfg["spatial_polygon"]))
 
     # save the cropped point catalogue
-    print(f"Writing {out_fn} ({len(rows)} point sources)")
+    print(f"Writing {out_fn} ({ds.longitude.size} point sources)")
     ds.to_netcdf(out_fn)
 
     # rasterize to the streetscale grid for each EEA station

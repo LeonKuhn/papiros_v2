@@ -1,0 +1,22 @@
+# Example for Berlin. Both boundary days are included.
+domain = "berlin"
+date_start = 2025-05-01
+date_end = 2025-06-30
+
+# By default, domain-specific data go to inference/<domain>
+# data_dir = "/path/to/data"
+
+# Select months (1-12) and UTC hours (0-23) within the date range.
+# Omit either setting to include all months or all hours.
+months = [5, 6]
+hours = [12]
+
+# Bounding box in degrees (west, south, east, north).
+bbox = [13.30, 52.45, 13.50, 52.55]
+
+# The inference config must access the `config.toml` that was used when creating the PAPIROS training data
+training_data_config = "config.toml"
+
+[osm]
+# Comment out this setting to process OSM data based on `date_start` and `date_end` defined above
+use_single_year = 2025
