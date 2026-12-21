@@ -10,11 +10,10 @@ import pandas as pd
 import xarray as xr
 from dask import delayed
 from dask.diagnostics import ProgressBar
-from matplotlib.figure import Figure
-from scipy.constants import Avogadro
-from tqdm import tqdm
 
-from shared import read_config, read_station_locations
+from matplotlib.figure import Figure
+
+from shared import read_config, requested_hours
 
 SCRIPT_DIR = Path(__file__).parent
 CHUNK_HOURS = 8760
@@ -449,9 +448,14 @@ def save_product(ds, product, destination, mode):
         if name != "scene_midtime" and field.dtype != bool:
             field.attrs["variable"] = name
 
-    # Match the EEA and ERA5 storage layout while processing multiple stations per Dask task.
-    output = output.chunk(station=128, time=CHUNK_HOURS)
-    chunks = (1, min(CHUNK_HOURS, ds.sizes["time"]))
+    # store one station (training data) or a full satellite grid (inference) per time chunk
+    if "station" in ds.dims:
+        output = output.chunk(station=128, time=CHUNK_HOURS)
+        chunks = (1, min(CHUNK_HOURS, ds.sizes["time"]))
+    else:
+        output.attrs.update(requested_bbox=ds.attrs["requested_bbox"], crs=ds.attrs["crs"])
+        chunks = (1, *ds.longitude.shape) if "x" in ds.dims else (1, ds.sizes["latitude"], ds.sizes["longitude"])
+
     encoding = {name: {"zlib": True, "complevel": 1, "chunksizes": chunks} for name in output.data_vars}
 
     # Encode the hourly grid relative to the first UTC day, keeping scene midpoints at full precision.
@@ -461,6 +465,161 @@ def save_product(ds, product, destination, mode):
     # write to disk with progress bar
     with ProgressBar(dt=0.5):
         output.to_netcdf(destination, mode=mode, engine="netcdf4", encoding=encoding)
+
+
+def process_product(cfg, satellite_dir, instrument, product, date_start, date_end, cl_prefix, coverage=None):
+    """
+    Filter and impute observations at the given stations or satellite pixel centres.
+    """
+
+    product_data = {}  # holds the data from this product's variables
+    drop_from_output = []  # dynamically populated list of variables that will be dropped eventually
+
+    # only training needs the station coverage plots
+    def record_coverage(step, dataset):
+        if coverage is not None:
+            coverage[step][product] = compute_coverage(dataset, product_data)
+
+    # Iterate over the product's variables
+    for variable in cfg["satellite_gee"][instrument][product]:
+        v = variable["name"]
+        print(f"{cl_prefix} Loading {v}")
+
+        # dataset with data of the current variable
+        ds = load_variable(satellite_dir / product, v, date_start, date_end)
+
+        # MODIS only: apply scaling factors and resolve cosines
+        if instrument == "modis":
+            ds = apply_modis_scaling(ds, v)
+
+        # Track variables marked with drop = true in the `config.toml`
+        name, = ds.data_vars
+        product_data[name] = ds
+        if variable.get("drop", False):
+            drop_from_output.append(name)
+
+    # Alignment of all product variables:
+    # The `observation` dimension is not guaranteed to be identical across all variables of the product.
+    # For example: the cloud product does not define `cloud_top_pressure` for clear-sky scenes.
+    # We therefore align all variables of the product along a joint `observation` dimension.
+    print(f"{cl_prefix} Aligning variables")
+    datasets = [band.set_index(observation=["station_index", "scene_id"]) for band in product_data.values()]
+    ds = xr.merge(datasets, join="outer", compat="no_conflicts")
+
+    # Compute the scene midpoint before assigning observations to hourly windows.
+    start = ds.scene_start.astype("datetime64[ns]")
+    end = ds.scene_end.astype("datetime64[ns]")
+    ds = ds.assign_coords(scene_midtime=start + (end - start) / 2)
+    record_coverage("alignment", ds)
+
+    # Determine "valid" mask based on QA filters
+    print(f"{cl_prefix} Applying quality filters")
+    qa_filter_rules = cfg["satellite_filters"].get(product, {})
+    valid_mask = quality_mask(ds, qa_filter_rules)
+
+    # Apply the valid mask
+    ds = ds.where(valid_mask, drop=True)
+    record_coverage("quality_filtering", ds)
+
+    # Fill undefined clear-sky properties only in the TROPOMI cloud product.
+    if instrument == "tropomi" and product == "cloud":
+        print(f"{cl_prefix} Resolving undefined cloud properties")
+        ds = fill_undefined_cloud_data(ds)
+        record_coverage("cloud_filling", ds)
+    elif coverage is not None:
+        coverage["cloud_filling"][product] = coverage["quality_filtering"][product]
+
+    # Drop observations where any product variable is missing.
+    print(f"{cl_prefix} Removing incomplete station–scene observations")
+    ds = ds.dropna(dim="observation", how="any")
+    record_coverage("removing_incomplete_observations", ds)
+
+    # Transform the dataset to a (station, time) grid.
+    print(f"{cl_prefix} Transforming to station-time grid")
+    ds = to_station_time_grid(ds)
+    record_coverage("converion_to_station_time_grid", ds)
+
+    # Imputations
+    ds_no_imp = ds  # re-use the original ds for monthly imputation, so the monthly means are not biased by the preceding daily imputation
+
+    # Daily imputation
+    print(f"{cl_prefix} Daily imputation")
+    ds = daily_imputation(ds_no_imp)
+    record_coverage("daily_imputation", ds)
+
+    # Monthly imputation
+    print(f"{cl_prefix} Monthly imputation")
+    ds = monthly_imputation(ds, ds_no_imp)
+    record_coverage("monthly_imputation", ds)
+
+    # Drop the variables marked for omission
+    if drop_from_output:
+        print(f"{cl_prefix} Dropping variables: {drop_from_output}")
+        ds = ds.drop_vars(drop_from_output)
+
+    return ds
+
+
+def process_satellite_gee_inference(cfg, data_dir):
+    """
+    Process satellite observations for inference and save one NetCDF file per instrument.
+
+    During downloading, each satellite pixel centre is treated as a monitoring station.
+    This allows us to reuse the same processing, quality filtering and imputation functions
+    as during training data generation.
+
+    The original satellite grids are saved separately by download_satellite_gee.py.
+    We use them here to reshape the processed data from the (station, time) dimensions
+    back to their original spatial grids:
+
+    - TROPOMI: (time, latitude, longitude) on a regular 0.01 degree grid
+    - MODIS: (time, y, x) on its native sinusoidal grid
+
+    Both grids are preserved to avoid additional spatial resampling. During subsequent
+    tabular data assembly, each street-scale pixel can therefore be associated with its
+    corresponding satellite pixel in the same way as monitoring stations during training.
+
+    Complete calendar months are processed to allow for daily and monthly imputation.
+    Only the requested timestamps are retained in the final output.
+    """
+
+    satellite_dir = data_dir / "satellite_gee"
+
+    # Determine requested time range
+    hours = requested_hours(cfg)
+    periods = hours.to_period("M")
+
+    # iterate over instruments and their products
+    for instrument, products in cfg["satellite_gee"].items():
+        grid = xr.load_dataset(satellite_dir / f"{instrument}_grid.nc")
+        output_fn = satellite_dir / f"satellite_{instrument}.nc"
+        temporary_fn = output_fn.with_suffix(".nc.part")
+
+        # iterate over individual products
+        for i, product in enumerate(products):
+            # keep all observations until daily and monthly imputation are complete
+            parts = []
+            for month in periods.unique():
+                prefix = f"[{instrument}/{product}] [{month}]"
+                ds = process_product(cfg, satellite_dir, instrument, product,
+                                     month.start_time.date(), month.end_time.date(), prefix)
+                parts.append(ds.sel(time=hours[periods == month]))
+
+            # restore the row and column order used when sampling pixel centres
+            ds = xr.concat(parts, dim="time")
+            dims = ("time", "y", "x") if "x" in grid.dims else ("time", "latitude", "longitude")
+            shape = (len(hours), grid.sizes[dims[1]], grid.sizes[dims[2]])
+            output = grid.assign_coords(time=hours)
+            for name, field in ds.data_vars.items():
+                values = field.transpose("time", "station").data.reshape(shape)
+                output[name] = (dims, values, field.attrs)
+
+            # use the same product prefixes, flags and units as in the station file
+            output.attrs.update(date_start=cfg["date_start"].isoformat(), date_end=cfg["date_end"].isoformat())
+            save_product(output, product, temporary_fn, mode="w" if i == 0 else "a")
+
+        temporary_fn.replace(output_fn)
+        print(f"Final dataset saved to {output_fn}")
 
 
 def main():
@@ -506,92 +665,14 @@ def main():
     nr_products = sum(len(products) for products in cfg["satellite_gee"].values())
     e = 0
     for instrument, products in product_list:
-        for product, variables in products.items():
+        for product in products:
 
             # for status messages in the command line:
             e += 1
             product_str = f"{instrument}/{product}"
             cl_prefix = f"[{e}/{nr_products}] [{product_str}]"
 
-            product_data = {}  # holds the data from this product's variables
-            drop_from_output = []  # dynamically populated list of variables that will be dropped eventually
-
-            # Iterate over the product's variables
-            for variable in variables:
-                v = variable["name"]
-                print(f"{cl_prefix} Loading {v}")
-
-                # dataset with data of the current variable
-                ds = load_variable(satellite_dir / product, v, cfg["date_start"], cfg["date_end"])
-
-                # MODIS only: apply scaling factors and resolve cosines
-                if instrument == "modis":
-                    ds = apply_modis_scaling(ds, v)
-
-                # Track variables marked with drop = true in the `config.toml`
-                name, = ds.data_vars
-                product_data[name] = ds
-                if variable.get("drop", False):
-                    drop_from_output.append(name)
-
-            # Alignment of all product variables:
-            # The `observation` dimension is not guaranteed to be identical across all variables of the product.
-            # For example: the cloud product does not define `cloud_top_pressure` for clear-sky scenes.
-            # We therefore align all variables of the product along a joint `observation` dimension.
-            print(f"{cl_prefix} Aligning variables")
-            datasets = [band.set_index(observation=["station_index", "scene_id"]) for band in product_data.values()]
-            ds = xr.merge(datasets, join="outer", compat="no_conflicts")
-
-            # Compute the scene midpoint before assigning observations to hourly windows.
-            start = ds.scene_start.astype("datetime64[ns]")
-            end = ds.scene_end.astype("datetime64[ns]")
-            ds = ds.assign_coords(scene_midtime=start + (end - start) / 2)
-            coverage["alignment"][product] = compute_coverage(ds, product_data)
-
-            # Determine "valid" mask based on QA filters
-            print(f"{cl_prefix} Applying quality filters")
-            qa_filter_rules = cfg["satellite_filters"].get(product, {})
-            valid_mask = quality_mask(ds, qa_filter_rules)
-
-            # Apply the valid mask
-            ds = ds.where(valid_mask, drop=True)
-            coverage["quality_filtering"][product] = compute_coverage(ds, product_data)
-
-            # Fill undefined clear-sky properties only in the TROPOMI cloud product.
-            if instrument == "tropomi" and product == "cloud":
-                print(f"{cl_prefix} Resolving undefined cloud properties")
-                ds = fill_undefined_cloud_data(ds)
-                coverage["cloud_filling"][product] = compute_coverage(ds, product_data)
-            else:
-                coverage["cloud_filling"][product] = coverage["quality_filtering"][product]
-
-            # Drop observations where any product variable is missing.
-            print(f"{cl_prefix} Removing incomplete station–scene observations")
-            ds = ds.dropna(dim="observation", how="any")
-            coverage["removing_incomplete_observations"][product] = compute_coverage(ds, product_data)
-
-            # Transform the dataset to a (station, time) grid.
-            print(f"{cl_prefix} Transforming to station-time grid")
-            ds = to_station_time_grid(ds)
-            coverage["converion_to_station_time_grid"][product] = compute_coverage(ds, product_data)
-
-            # Imputations
-            ds_no_imp = ds  # re-use the original ds for monthly imputation, so the monthly means are not biased by the preceding daily imputation
-
-            # Daily imputation
-            print(f"{cl_prefix} Daily imputation")
-            ds = daily_imputation(ds_no_imp)
-            coverage["daily_imputation"][product] = compute_coverage(ds, product_data)
-
-            # Monthly imuptation
-            print(f"{cl_prefix} Monthly imputation")
-            ds = monthly_imputation(ds, ds_no_imp)
-            coverage["monthly_imputation"][product] = compute_coverage(ds, product_data)
-
-            # Drop the variables marked for omission
-            if drop_from_output:
-                print(f"{cl_prefix} Dropping variables: {drop_from_output}")
-                ds = ds.drop_vars(drop_from_output)
+            ds = process_product(cfg, satellite_dir, instrument, product, cfg["date_start"], cfg["date_end"], cl_prefix, coverage)
 
             # Writing to the combined output file.
             # For the first product, shared_coords is None, which creates a new outputfile (mode=w")

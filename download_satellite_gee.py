@@ -7,10 +7,10 @@ from time import monotonic
 
 import ee
 import numpy as np
-import pandas as pd
 import xarray as xr
+from rasterio.warp import transform, transform_bounds
 
-from shared import read_config, read_station_locations
+from shared import read_config, read_station_locations, requested_hours
 
 SCRIPT_DIR = Path(__file__).parent
 TROPOMI_PREFIX = "COPERNICUS/S5P"
@@ -218,6 +218,64 @@ def save_disk_batch(observations, disk_batch, coords, output_dir, product):
             print(f"Saved {output_fn} ({ds.sizes['observation']} observations)")
 
 
+def satellite_grid(instrument, bbox, projection):
+    """
+    Return the native instrument grids (at pixel centres) covering a bbox, including pixels cut by its edges.
+    """
+
+    # TROPOMI uses the same geographic grid as during download for training data
+    if instrument == "tropomi":
+        dx, _, x0, _, dy, y0 = projection["crsTransform"]
+        west, south, east, north = bbox
+        crs = CRS
+
+    # MODIS uses a sinusoidal grid on a sphere. Read the pixel size and origin from GEE.
+    else:
+        info = projection["crs"].getInfo()
+        if info["crs"] != "SR-ORG:6974":
+            raise ValueError(f"Unexpected MODIS projection: {info['crs']}")
+        crs = "+proj=sinu +R=6371007.181 +units=m +no_defs"
+        dx, _, x0, _, dy, y0 = info["transform"]
+        west, south, east, north = transform_bounds(CRS, crs, *bbox)
+
+    # include both boundary pixels and keep the original north-to-south order
+    columns = np.floor((np.array([west, east]) - x0) / dx).astype(int)
+    rows = np.floor((np.array([north, south]) - y0) / dy).astype(int)
+    x = x0 + (np.arange(columns[0], columns[1] + 1) + 0.5) * dx
+    y = y0 + (np.arange(rows[0], rows[1] + 1) + 0.5) * dy
+
+    if instrument == "tropomi":
+        grid = xr.Dataset(coords={"latitude": y, "longitude": x})
+
+    # MODIS longitude varies with latitude, so keep two geographic coordinates per cell
+    else:
+        xx, yy = np.meshgrid(x, y)
+        lon, lat = transform(crs, CRS, xx.ravel(), yy.ravel())
+        grid = xr.Dataset(coords={"y": y, "x": x})
+        grid.coords["latitude"] = (("y", "x"), np.reshape(lat, xx.shape))
+        grid.coords["longitude"] = (("y", "x"), np.reshape(lon, xx.shape))
+        grid.x.attrs["units"] = grid.y.attrs["units"] = "m"
+
+    grid.latitude.attrs["units"] = "degrees_north"
+    grid.longitude.attrs["units"] = "degrees_east"
+
+    return grid.assign_attrs(requested_bbox=bbox, crs=crs)
+
+
+def flattened_grid_coords(grid):
+    """
+    Flatten the satellite grid into a list of pixel centre coordinates.
+
+    The dimension `station` is also used for inference data download, for compatibility with the existing
+    downloading and processing functions. During inference, each 'station'
+    represents a satellite pixel rather than a monitoring station.
+    """
+
+    latitude, longitude = xr.broadcast(grid.latitude, grid.longitude)
+    return xr.Dataset(coords={"station": np.arange(latitude.size), "latitude": ("station", latitude.values.ravel()),
+                              "longitude": ("station", longitude.values.ravel())})
+
+
 def main():
     """
     Download TROPOMI and MODIS observations at the indexed EEA station locations.
@@ -239,11 +297,8 @@ def main():
     2. On first run, an authentication window should open, where you log into your Google Cloud project.
        Credentials should be stored for future usage.
 
-    3. Set EE_PROJECT above to your Cloud project ID or override it for a single run with
-       `python download_satellite_gee.py --project YOUR_PROJECT_ID`.
-
-    Before downloading, prepare data/eea/eea.nc and set date_start, date_end, spatial_polygon
-    and the requested bands under [satellite_gee.tropomi] and [satellite_gee.modis] in config.toml.
+    3. Pass your Google Cloud project ID with
+       `python download_satellite_gee.py --project_id YOUR_PROJECT_ID`.
     """
 
     # parse arguments and load config
@@ -253,41 +308,79 @@ def main():
     args = parser.parse_args()
     cfg = read_config(args.config)
 
-    # determine the output directory and requested months
+    # read the station locations in EEA order
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
+    locations = read_station_locations(data_dir / "eea" / "eea.nc")
+
+    download_satellite_gee(cfg, data_dir, args.project_id, station_locations=locations)
+
+
+def download_satellite_gee(cfg, data_dir, project_id, *, station_locations=None, bbox=None):
+    """
+    Download observations at the EEA stations or at each native satellite pixel centre.
+    """
+
+    # `station_locations` and `bbox` are mutually exclusive, but one must be set
+    if (station_locations is None) == (bbox is None):
+        raise ValueError("Provide either station_locations or bbox, but not both.")
+
+    # select and create output directory
     output_dir = data_dir / "satellite_gee"
-    date_start = cfg["date_start"]
-    date_end = cfg["date_end"]
-    months = [
-        (max(date_start, month.start_time.date()), min(date_end, month.end_time.date()))
-        for month in pd.period_range(date_start, date_end, freq="M")
-    ]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    periods = requested_hours(cfg).to_period("M").unique()
 
-    # use the station coordinates and station order from the merged EEA dataset
-    stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
-    coords = xr.Dataset(coords={"station": stations, "latitude": latitudes, "longitude": longitudes})
+    # Note: inference needs complete calendar months for daily and monthly imputation,
+    # regardless of the temporal ranges defined in the inference config
+    months = [(month.start_time.date(), month.end_time.date()) for month in periods]
 
-    # reuse saved credentials or prompt for read-only access
-    ee.Authenticate(scopes=[EE_AUTHENTICATE_URL])
-    ee.Initialize(project=args.project_id)
+    # for downloading of training data
+    if station_locations is not None:
+        stations, latitudes, longitudes = station_locations
+        coords = xr.Dataset(coords={"station": stations, "latitude": latitudes, "longitude": longitudes})
+        months = [(max(first, cfg["date_start"]), min(last, cfg["date_end"])) for first, last in months]
 
-    # create one Earth Engine point per station, including stations sharing a pixel
-    region = ee.Geometry.Polygon([cfg["spatial_polygon"]], proj=CRS, geodesic=False)
-    points = ee.FeatureCollection([
-        ee.Feature(ee.Geometry.Point([lon, lat]), {"index": i})
-        for i, (lon, lat) in enumerate(zip(longitudes.values, latitudes.values))
-    ])
-
-    # collect pending disk batches across all products
+    # initialise Earth Engine only when a projection or a download is needed
+    initialized = False
     pending_disk_batches = []
+
+    # Iterate over instruments
+    # products from the same instrument share their grid and sampling points
+    # Note: TROPOMI and MODIS use different grids!
     for instrument, products in cfg["satellite_gee"].items():
+
+        # For inference data
+        # Since we are not sampling at individual stations here, we must preserve the datasets' grids as well
+        if bbox is not None:
+            grid_fn = output_dir / f"{instrument}_grid.nc"
+            coords = None
+            if grid_fn.exists():
+                grid = xr.load_dataset(grid_fn)
+                if not np.array_equal(grid.requested_bbox, bbox):
+                    raise ValueError(f"Different bbox in {grid_fn}. Use a separate domain name.")
+
+                coords = flattened_grid_coords(grid)  # These are the coordinates that will be requested
+
+        # Iterate over the products and their variables
+        points = None  # lazily determine points, at which the data is requested
         for product, variables in products.items():
             bands = [variable["name"] for variable in variables]
-
-            # create output folder for the required data
             (output_dir / product).mkdir(parents=True, exist_ok=True)
 
-            # select collection and projection of the requested data
+            # use the saved coordinates to check, if the current product is pending.
+            if coords is not None:
+                pending = get_pending_disk_batches(output_dir, product, bands, months, coords, FETCH_BATCH_DAYS[instrument])
+                if not pending:
+                    continue
+
+            # if GEE is not initialized, do it now
+            if not initialized:
+                if not project_id:
+                    raise ValueError("Supply --project_id for Earth Engine downloads")
+                ee.Authenticate(scopes=[EE_AUTHENTICATE_URL])
+                ee.Initialize(project=project_id)
+                initialized = True
+
+            # The download for training data and for inference data use the same sampling grids
             if instrument == "tropomi":
                 collection = ee.ImageCollection(f"{TROPOMI_PREFIX}/OFFL/L3_{product.upper()}")
                 projection = dict(crs=CRS, crsTransform=[RESOLUTION, 0, -180, 0, -RESOLUTION, 90])
@@ -295,16 +388,42 @@ def main():
                 collection = ee.ImageCollection(f"{MODIS_PREFIX}/{product}_GRANULES")
                 projection = dict(crs=collection.first().select(bands[0]).projection())
 
-            collection = collection.filterBounds(region)
+            # when downloading inference data, compute the datasets' native grids and save them as well
+            if coords is None:
+                grid = satellite_grid(instrument, bbox, projection)
+                grid.to_netcdf(grid_fn)
+                coords = flattened_grid_coords(grid)
 
-            # retain the product's collection and projection for each pending batch
-            pending = get_pending_disk_batches(output_dir, product, bands, months, coords, FETCH_BATCH_DAYS[instrument])
+                pending = get_pending_disk_batches(output_dir, product, bands, months, coords, FETCH_BATCH_DAYS[instrument])
+
+            # include the centres of cells cut by the edges of the bbox
+            # `points` is lazily populated here
+            if points is None:
+
+                # for inference
+                if bbox is not None:
+                    west, east = coords.longitude.min().item(), coords.longitude.max().item()
+                    south, north = coords.latitude.min().item(), coords.latitude.max().item()
+                    margin = 2 * RESOLUTION
+                    region = ee.Geometry.Rectangle([west - margin, south - margin, east + margin, north + margin], geodesic=False)
+
+                # for training data
+                else:
+                    region = ee.Geometry.Polygon([cfg["spatial_polygon"]], proj=CRS, geodesic=False)
+
+                points = ee.FeatureCollection([
+                    ee.Feature(ee.Geometry.Point([lon, lat]), {"index": i})
+                    for i, (lon, lat) in enumerate(zip(coords.longitude.values, coords.latitude.values))
+                ])
+
+            collection = collection.filterBounds(region)
             for missing, disk_batch in pending:
-                pending_disk_batches.append((disk_batch[0][0], instrument, product, collection, projection, missing, disk_batch))
+                pending_disk_batches.append((disk_batch[0][0], instrument, product, collection, projection,
+                                             missing, disk_batch, region, points, coords))
 
     # process the earliest dates first, keeping configuration order for equal start dates
     pending_disk_batches.sort(key=lambda batch: batch[0])
-    for start, instrument, product, collection, projection, missing, disk_batch in pending_disk_batches:
+    for start, instrument, product, collection, projection, missing, disk_batch, region, points, coords in pending_disk_batches:
         end = disk_batch[-1][1]
         period = f"{start:%Y-%m}" if len(disk_batch) == 1 else f"{start:%Y-%m} to {end:%Y-%m}"
         print(f"Fetching '{product}' for {period}: {missing}")
@@ -313,7 +432,7 @@ def main():
         started = monotonic()
 
         # include the last day of the disk batch
-        disk_ds = assemble_disk_batch(collection, missing, region, points, projection, start, end + ONE_DAY, instrument, len(stations))
+        disk_ds = assemble_disk_batch(collection, missing, region, points, projection, start, end + ONE_DAY, instrument, coords.sizes["station"])
 
         # save to disk
         save_disk_batch(disk_ds, disk_batch, coords, output_dir, product)
