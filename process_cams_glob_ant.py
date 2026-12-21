@@ -3,16 +3,17 @@
 import argparse
 import warnings
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 import dask.array as da
-import numpy as np
 import pandas as pd
 import xarray as xr
 from dask.array import PerformanceWarning
 from dask.diagnostics import ProgressBar
 
-from shared import read_station_locations, read_config
+from download_cams_glob_ant import inventory_files
+from shared import read_station_locations, read_config, requested_hours
 
 SCRIPT_DIR = Path(__file__).parent
 CHUNK_HOURS = 8760
@@ -54,13 +55,19 @@ def expand_to_hourly_grid(cams_ds, hours):
     # Map each hour to its calendar month, including partial months at either end.
     months = hours.to_period("M").to_timestamp()
     unique_months = months.unique()
-    monthly = cams_ds.reindex(time=unique_months).transpose("station", "time").chunk(station=128, time=-1)
+    monthly = cams_ds.reindex(time=unique_months)
+
+    # keep either 128 stations (training data generatino) or the entire inference grid in a spatial chunk
+    if "station" in monthly.dims:
+        monthly = monthly.transpose("station", "time").chunk(station=128, time=-1)
+    else:
+        monthly = monthly.transpose("time", "latitude", "longitude").chunk(time=-1, latitude=-1, longitude=-1)
 
     # Chunk the index so Dask expands one block of hours at a time.
     month_index = da.from_array(unique_months.get_indexer(months), chunks=CHUNK_HOURS)
-    hourly = xr.Dataset(coords={"station": monthly.station, "time": hours})
+    hourly = monthly.coords.to_dataset().drop_vars("time").assign_coords(time=hours)
     for name, data in monthly.data_vars.items():
-        hourly[name] = (("station", "time"), da.take(data.data, month_index, axis=1), data.attrs)
+        hourly[name] = (data.dims, da.take(data.data, month_index, axis=data.get_axis_num("time")), data.attrs)
 
     return hourly
 
@@ -78,43 +85,51 @@ def main():
 
     cfg = read_config(args.config)
 
-    # determine the time range to be processed
-    date_start = cfg["date_start"]
-    date_end = cfg["date_end"]
-    years = range(date_start.year, date_end.year + 1)
-
-    # determine the shared data directory
+    # read the station locations in the same order as the EEA data
     data_dir = Path(cfg.get("data_dir") or SCRIPT_DIR / "data")
-    cams_ga_dir = data_dir / "cams_glob_ant"
+    station_locations = read_station_locations(data_dir / "eea" / "eea.nc")
 
-    # extract emission variables and CAMS-GLOB-ANT version
+    process_cams_glob_ant(cfg, data_dir, data_dir, station_locations=station_locations)
+
+
+def process_cams_glob_ant(cfg, data_dir, output_dir, *, station_locations=None, bbox=None):
+    """
+    Group monthly emissions and select the requested hours at stations or on the native grid.
+    """
+
+    # determine the directory corresponding to the selected version of the CAMS-GLOB-ANT dataset
+    version = f"v{cfg['cams_glob_ant']['version']}"
+    version_dir = data_dir / "cams_glob_ant" / version
     variables = cfg["cams_glob_ant"]["variables"]
-    version_dir = cams_ga_dir / f"v{cfg['cams_glob_ant']['version']}"
 
-    # unzip the downloaded emission files
+    # Determine temporal range based on config
+    hours = requested_hours(cfg)
+    months = hours.to_period("M").unique().to_timestamp()
+
+    # only publish an annual file once extraction has finished
+    filenames = []
     for variable in variables:
-        archive_path = version_dir / f"{variable}.zip"
-        output_dir = version_dir / variable
+        files = inventory_files(version_dir, variable, hours.year.unique())
+        for path, archive_path in files.values():
+            if not path.is_file() and archive_path is not None:
+                print(f"Extracting {path}")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with ZipFile(archive_path) as archive, TemporaryDirectory(dir=path.parent) as tmp:
+                    extracted = archive.extract(path.name, tmp)
+                    Path(extracted).replace(path)
+            filenames.append(path)
 
-        with ZipFile(archive_path) as archive:
-            for member in archive.infolist():
-                member_path = output_dir / member.filename
-                if not member_path.exists():
-                    print(f"Extracting {member_path}")
-                    archive.extract(member, output_dir)
-                else:
-                    print(f"Using extracted {member_path}")
-
-    # select all datafiles based on the selection of variables, date_start, and date_end
-    filenames = [version_dir / variable / f"CAMS-GLOB-ANT_v{cfg['cams_glob_ant']['version']}_{variable.replace('_', '-')}_{year}.nc" for variable in variables for year in years]
-
-    # use station coordinates from the merged EEA dataset
-    stations, latitudes, longitudes = read_station_locations(data_dir / "eea" / "eea.nc")
+    # crop to the station bounds (training data) or the requested inference domain
+    if station_locations is not None:
+        _, latitudes, longitudes = station_locations
+        west, east = longitudes.min().item(), longitudes.max().item()
+        south, north = latitudes.min().item(), latitudes.max().item()
+    else:
+        west, south, east, north = bbox
 
     def preprocess(ds):
         """
-        Preprocessing function for open_mfdataset.
-        Decodes monthly timestamps, crops to smallest domain containing all stations, and selects at the station coordinates.
+        Decode the monthly timestamps and select the required grid cells.
         """
 
         # decode monthly timestamps
@@ -122,24 +137,25 @@ def main():
         times = [origin + pd.DateOffset(months=month) for month in ds.time.values]
         ds = ds.assign_coords(time=times)
 
-        ds = ds.sel(
-            time=
-                (ds.time >= np.datetime64(date_start.replace(day=1))) &
-                (ds.time <= np.datetime64(date_end))
-        )
+        ds = ds.sel(time=ds.time.isin(months))
 
-        # crop to smallest domain countaining all stations
-        lat_bounds = ds.indexes["lat"].get_indexer([latitudes.min().item(), latitudes.max().item()], method="nearest")
-        lon_bounds = ds.indexes["lon"].get_indexer([longitudes.min().item(), longitudes.max().item()], method="nearest")
-
-        # select at station locations
+        # include the nearest grid points even when their centres lie outside the bbox
+        lat_bounds = ds.indexes["lat"].get_indexer([south, north], method="nearest")
+        lon_bounds = ds.indexes["lon"].get_indexer([west, east], method="nearest")
         ds = ds.isel(lat=slice(lat_bounds.min(), lat_bounds.max() + 1), lon=slice(lon_bounds.min(), lon_bounds.max() + 1))
-        ds = ds.sel(lat=latitudes, lon=longitudes, method="nearest")
+
+        # during inference: rename geographic coordinates to "latitude" and "longitude"
+        # Not required during training data generation, as there we have dimension `station`instead
+        if station_locations is not None:
+            ds = ds.sel(lat=latitudes, lon=longitudes, method="nearest")
+        else:
+            ds = ds.rename({"lat": "latitude", "lon": "longitude"})
 
         # Stacking removes dataset attributes, so retain the original units explicitly.
         species = Path(ds.encoding["source"]).parent.name
         emissions = ds.to_array(dim="sector", name=species)
         emissions.attrs["units"] = ds["sum"].attrs["units"]
+
         return emissions.to_dataset().sortby("sector")
 
     print("Building lazy multifile dataset")
@@ -159,14 +175,20 @@ def main():
                 long_name=emission_long_name(species, sectors), sector_group=group, component_sectors=" ".join(sectors)
             )
 
-    # Include every hour through 23:00 on the final configured day.
-    hours = pd.date_range(date_start, pd.Timestamp(date_end) + pd.Timedelta(days=1), freq="h", inclusive="left")
+    # repeat each monthly value only for the requested hours
     ds = expand_to_hourly_grid(xr.Dataset(grouped), hours)
+    chunk_hours = min(CHUNK_HOURS, len(hours))
+    if station_locations is not None:
+        chunks = (1, chunk_hours)
+    else:
+        ds.attrs["requested_bbox"] = bbox
+        chunks = (chunk_hours, ds.sizes["latitude"], ds.sizes["longitude"])
 
-    # Match the hourly chunk layout used during assembly.
-    output_fn = version_dir / "cams_glob_ant.nc"
+    # Write output
+    output_fn = output_dir / "cams_glob_ant" / version / "cams_glob_ant.nc"
+    output_fn.parent.mkdir(parents=True, exist_ok=True)
     temporary_fn = output_fn.with_suffix(".nc.part")
-    encoding = {name: {"zlib": True, "complevel": 1, "chunksizes": (1, min(CHUNK_HOURS, ds.sizes["time"]))} for name in ds.data_vars}
+    encoding = {name: {"zlib": True, "complevel": 1, "chunksizes": chunks} for name in ds.data_vars}
     print(f"Writing {output_fn}")
     try:
         with ProgressBar():

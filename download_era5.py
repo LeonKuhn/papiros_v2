@@ -10,7 +10,7 @@ import pandas as pd
 import xarray as xr
 from dask.diagnostics import ProgressBar
 
-from shared import read_station_locations, read_config
+from shared import read_station_locations, read_config, requested_hours
 
 SCRIPT_DIR = Path(__file__).parent
 CHUNKS = "geo"  # "geo" optimises time-series access; "time" optimises spatial access.
@@ -114,18 +114,8 @@ def download_era5(cfg, data_dir, *, station_locations=None, bbox=None):
         )
     api_key = cdsapi.api.read_config(cdsapirc_path)["key"]
 
-    # define the requested hourly time range, including both boundary days
-    date_start = cfg["date_start"]
-    date_end = cfg["date_end"]
-
-    # convert to an hourly date_range, including every hour of the last day
-    date_range = pd.date_range(date_start, pd.Timestamp(date_end) + pd.Timedelta(days=1), freq="h", inclusive="left")
-
-    # for inference, keep only the requested months and UTC hours
-    if bbox is not None:
-        date_range = date_range[date_range.month.isin(cfg["months"]) & date_range.hour.isin(cfg["hours"])]
-        if date_range.empty:
-            raise ValueError("The selected months do not overlap the requested date range")
+    # Determine temporal range based on config
+    date_range = requested_hours(cfg)
 
     # iterate over the datasets
     for dataset_name, store_urls in (

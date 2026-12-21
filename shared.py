@@ -6,6 +6,7 @@ from pathlib import Path
 from time import monotonic
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
 
@@ -104,10 +105,37 @@ def read_inference_config(fn):
     assert domain not in ("", "..") and Path(domain).name == domain, "domain must be a single folder name"
 
     # resolve the feature config relative to the inference config
-    with open(Path(fn).parent / cfg["feature_config"], mode="rb") as source:
-        cfg["era5"] = tomllib.load(source)["era5"]
+    with open(Path(fn).parent / cfg["training_data_config"], mode="rb") as source:
+        training_data_cfg = tomllib.load(source)
+
+    # Copy ERA5 config from `training_data_cfg`
+    cfg["era5"] = training_data_cfg["era5"]
+
+    # Since CAMS-GLOB-ANT data from training data generation are already globally downloaded, we reuse them
+    cfg["cams_glob_ant"] = training_data_cfg["cams_glob_ant"]
+    cfg["cams_data_dir"] = Path(training_data_cfg.get("data_dir") or Path(__file__).parent / "data")
 
     return cfg
+
+
+def requested_hours(cfg):
+    """
+    Return the selected UTC hours, including both boundary days.
+    """
+
+    date_start = cfg["date_start"]
+    date_end = cfg["date_end"]
+
+    # include every hour of the last day
+    hours = pd.date_range(date_start, pd.Timestamp(date_end) + pd.Timedelta(days=1), freq="h", inclusive="left")
+
+    # the inference config also selects months and hours of the day
+    if "months" in cfg:
+        hours = hours[hours.month.isin(cfg["months"]) & hours.hour.isin(cfg["hours"])]
+        if hours.empty:
+            raise ValueError("The selected months do not overlap the requested date range")
+
+    return hours
 
 
 def polygon_to_bbox(polygon):
