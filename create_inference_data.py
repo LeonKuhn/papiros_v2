@@ -33,6 +33,7 @@ def create_inference_geocubes(cfg, inference_dir):
     If `use_single_year` is used, only the geocube of that specific year is generated.
 
     Includes spatial padding (half of `raster.extent` in `config.toml`).
+    Saves the cropped OSM GeoPackage alongside each geocube.
     """
 
     # determine and create output directory
@@ -92,13 +93,14 @@ def create_inference_geocubes(cfg, inference_dir):
         output_fn = output_dir / f"{year}.nc"
         print(f"Creating {output_fn}")
 
-        # Cropped and rasterized geopackage data to to temporary files
-        with TemporaryDirectory(dir=output_dir) as temp_dir:
-            tile = Path(temp_dir) / "osm.gpkg"  # filename of the cropped geopackage
-            osm_fn = Path(temp_dir) / "osm.nc"  # filename of the rasterized data
+        # Keep the cropped GeoPackage alongside the geocube
+        tile = output_fn.with_suffix(".gpkg")
+        warnings = Counter()
+        crop_station(fn, tile, tuple(str(edge) for edge in bounds), warnings)
 
-            warnings = Counter()
-            crop_station(fn, tile, tuple(str(edge) for edge in bounds), warnings)  # crop geopackage
+        # Only the rasterized OSM data are temporary
+        with TemporaryDirectory(dir=output_dir) as temp_dir:
+            osm_fn = Path(temp_dir) / "osm.nc"
             rasterize_station(tile, osm_fn, longitude, latitude, warnings)  # rasterize cropped data
             for (stage, message), count in warnings.items():
                 print(f"{stage} ({count}): {message}")
